@@ -1,0 +1,66 @@
+# Checksums, unpacking and packing (deflate, RFC 1951), for PNG and zip. The work is done by kernels/5_files.txt.
+
+# ---- Checksums
+fn mc_crc_new() { t = bytes(8192) host(5, "mc_crc_table", t) return t }
+# c: the sum of what was before, 0 at the beginning. t: from mc_crc_new
+fn mc_crc_of(t, b, c) { return host(5, "mc_crc", t, b, c) }
+
+# ---- Unpacking. z: see kernels/5_files.txt, and in element 8 what comes next: 0 a block, 1 letters, 4 plain bytes, 5 nothing more
+fn mc_unpacker() { return bytes(32768) }
+# Fills o from element 2 of z on. 0: all is unpacked, 1: o has no room for more (274 bytes always stay empty), 2: damaged, 3: the input ends too early
+fn mc_unpack(z, b, o) {
+    loop {
+        k = get4(z, 32)
+        if k == 5 { return 0 }
+        if k == 0 {
+            k = host(5, "mc_z_head", z, b)
+            if k == 2 or k == 3 { return k }
+            set4(z, 32, k | (k == 0))
+            continue
+        }
+        if k == 4 { k = _plain(z, b, o) } else { k = host(5, "mc_z_run", z, b, o) }
+        if k { return k }
+        set4(z, 32, get4(z, 12) * 5)
+    }
+}
+# What is not packed. First come the bytes that were read ahead
+fn _plain(z, b, o) {
+    from = get4(z, 0) - get4(z, 4) / 8
+    set4(z, 0, from)
+    set4(z, 4, 0)
+    set8(z, 24, 0)
+    at = get4(z, 8)
+    n = get4(z, 16)
+    k = n
+    if k > len(b) - from { k = len(b) - from }
+    if k > len(o) - 274 - at { k = len(o) - 274 - at }
+    if k < 0 { return 1 }
+    paste(o, at, b[from : from + k])
+    set4(z, 0, from + k)
+    set4(z, 8, at + k)
+    set4(z, 16, n - k)
+    if n == k { return 0 }
+    if from + k == len(b) { return 3 }
+    return 1
+}
+# All of b, which has to become exactly n bytes. nil if it does not
+fn mc_unpacked(b, n) {
+    # nothing can be packed to less than 1/1032
+    if n < 0 or n / 1032 > len(b) { return nil }
+    z = mc_unpacker()
+    o = bytes(n + 274)
+    k = mc_unpack(z, b, o)
+    if get4(z, 8) != n { return nil }
+    # at the very end only the sign for the end may be missing
+    if k == 1 { k = _nothing_more(z, b) }
+    if k { return nil }
+    return o[0 : n]
+}
+# After the last byte that has room: 0 if nothing follows but the end
+fn _nothing_more(z, b) {
+    o = bytes(548)
+    set4(z, 8, 0)
+    k = mc_unpack(z, b, o)
+    if get4(z, 8) { return 2 }
+    return k
+}
