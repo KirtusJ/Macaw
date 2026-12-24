@@ -1,0 +1,273 @@
+# Letters as outlines, from TrueType fonts. How the file is read comes from lib/font.txt of Humboldt OS (MIT license).
+use base, doc, path
+const G_FILE = 0
+const G_GLYF = 1
+const G_LOCA = 2
+const G_CMAP = 3
+const G_HMTX = 4
+const G_WIDE = 5            # how many letters have a width of their own
+const G_LONG = 6            # places in LOCA have 4 bytes
+const G_UNITS = 7           # so many units is one size
+const G_UP = 8
+const G_DOWN = 9
+const G_POINTS = 10         # x, y, flags, 1 if last of its line: 16 bytes each
+const G_N = 11
+const G_PAIRS = 12          # where the distances of pairs stand, or 0
+# A font out of the bytes of its file, or nil if they are none
+fn mc_font(b) {
+    if len(b) < 1000 { return nil }
+    f = list(13)
+    f[G_FILE] = b
+    head = mc_font_part(b, "head")
+    hhea = mc_font_part(b, "hhea")
+    if head == 0 or hhea == 0 { return nil }
+    f[G_GLYF] = mc_font_part(b, "glyf")
+    f[G_LOCA] = mc_font_part(b, "loca")
+    f[G_HMTX] = mc_font_part(b, "hmtx")
+    f[G_CMAP] = mc_font_table(b, mc_font_part(b, "cmap"))
+    if f[G_GLYF] == 0 or f[G_LOCA] == 0 or f[G_CMAP] == 0 { return nil }
+    f[G_WIDE] = get2b(b, hhea + 34)
+    f[G_LONG] = get2b(b, head + 50)
+    f[G_UNITS] = mc_most(get2b(b, head + 18), 1)
+    f[G_UP] = mc_16(b, hhea + 4)
+    f[G_DOWN] = 0 - mc_16(b, hhea + 6)
+    f[G_POINTS] = bytes(16 * 1200)
+    f[G_N] = 0
+    f[G_PAIRS] = mc_pairs_at(b, mc_font_part(b, "kern"))
+    return f
+}
+fn mc_16(b, i) { v = get2b(b, i) return v - (v >> 15 << 16) }
+fn mc_font_part(b, name) { for i in 0 .. mc_least(get2b(b, 4), (len(b) - 12) / 16) { if b[12 + i * 16 : 16 + i * 16] == name { a = get4b(b, 20 + i * 16) if a + 64 < len(b) { return a } } } return 0 }
+fn mc_font_table(b, at) {
+    if at == 0 { return 0 }
+    for i in 0 .. mc_least(get2b(b, at + 2), 40) { o = at + get4b(b, at + 8 + i * 8) if o + 16 < len(b) { if get2b(b, o) == 4 { return o } } }
+    return 0
+}
+fn mc_pairs_at(b, at) {
+    if at == 0 { return 0 }
+    if get2b(b, at) != 0 or get2b(b, at + 2) == 0 { return 0 }
+    if get2b(b, at + 8) >> 8 != 0 { return 0 }
+    return at + 10
+}
+# How much closer letter r stands to letter l, in units
+fn mc_pair(f, l, r) {
+    at = f[G_PAIRS]
+    if at == 0 { return 0 }
+    b = f[G_FILE]
+    k = l << 16 | r
+    i = 0
+    n = get2b(b, at)
+    while i < n {
+        j = (i + n) / 2
+        v = get4b(b, at + 8 + j * 6)
+        if v == k { return mc_16(b, at + 12 + j * 6) }
+        if v < k { i = j + 1 } else { n = j }
+    }
+    return 0
+}
+fn mc_letter_index(f, c) {
+    b = f[G_FILE]
+    at = f[G_CMAP]
+    n = get2b(b, at + 6)
+    i = 0
+    while i < n { if get2b(b, at + 14 + i) >= c { break } i += 2 }
+    if i == n { return 0 }
+    first = get2b(b, at + 16 + n + i)
+    if c < first { return 0 }
+    delta = get2b(b, at + 16 + n * 2 + i)
+    o = at + 16 + n * 3 + i
+    r = get2b(b, o)
+    if r == 0 { return c + delta & 0xffff }
+    g = get2b(b, o + r + (c - first) * 2)
+    if g == 0 { return 0 }
+    return g + delta & 0xffff
+}
+fn mc_letter_wide(f, g) { if g >= f[G_WIDE] { g = f[G_WIDE] - 1 } return get2b(f[G_FILE], f[G_HMTX] + g * 4) }
+# Collects the points of letter g, in units, times m / 65536 and moved by `by` (x | y << 32). deep: letters can be made of letters
+fn mc_outline(f, g, m, by) {
+    b = f[G_FILE]
+    if f[G_LONG] { a = get4b(b, f[G_LOCA] + g * 4) e = get4b(b, f[G_LOCA] + g * 4 + 4) } else { a = get2b(b, f[G_LOCA] + g * 2) * 2 e = get2b(b, f[G_LOCA] + g * 2 + 2) * 2 }
+    if e <= a or f[G_N] > 1100 { return 0 }
+    a += f[G_GLYF]
+    n = mc_16(b, a)
+    if n < 0 { return mc_letter_parts(f, a + 10, m, by) }
+    how = list(2)
+    how[0] = m
+    how[1] = by
+    mc_letter_points(f, a + 10, n, how)
+}
+fn mc_letter_parts(f, at, m, by) {
+    b = f[G_FILE]
+    for i in 0 .. 16 {
+        flags = get2b(b, at)
+        g = get2b(b, at + 2)
+        at += 4
+        if flags & 1 { x = mc_16(b, at) y = mc_16(b, at + 2) at += 4 } else { x = b[at] y = b[at + 1] if x > 127 { x -= 256 } if y > 127 { y -= 256 } at += 2 }
+        k = m
+        if flags & 8 { k = mc_16(b, at) * 4 at += 2 }
+        if flags & 0x40 { k = mc_16(b, at) * 4 at += 4 }
+        if flags & 0x80 { at += 8 }
+        mc_outline(f, g, k, (sar(by << 32, 32) + x & 0xffffffff) | sar(by, 32) + y << 32)
+        if flags & 0x20 == 0 { return 0 }
+    }
+}
+fn mc_letter_points(f, at, n, how) {
+    b = f[G_FILE]
+    p = f[G_POINTS]
+    o = f[G_N] * 16
+    many = get2b(b, at + n * 2 - 2) + 1
+    if f[G_N] + many > 1190 { return 0 }
+    mc_empty(p[o : o + many * 16])
+    for i in 0 .. n { e = get2b(b, at + i * 2) if e < many { set4(p, o + e * 16 + 12, 1) } }
+    at += n * 2
+    at += 2 + get2b(b, at)
+    i = 0
+    while i < many {
+        k = b[at]
+        at += 1
+        r = 1
+        if k & 8 { r = b[at] + 1 at += 1 }
+        while r > 0 { if i < many { set4(p, o + i * 16 + 8, k) } i += 1 r -= 1 }
+    }
+    l = list(3)
+    l[0] = at
+    l[1] = o
+    l[2] = many
+    by = how[1]
+    mc_letter_places(f, l, 0x1002, how[0] | (sar(by << 32, 32) & 0xffffffff) << 32)
+    mc_letter_places(f, l, 0x2004 | 4 << 32, how[0] | (sar(by, 32) & 0xffffffff) << 32)
+    f[G_N] = f[G_N] + many
+}
+# The x or y of all points. l: where to read, where to write, how many. w: flags for short and same, and 4 for y
+fn mc_letter_places(f, l, w, how) {
+    p = f[G_POINTS]
+    o = l[1] + (w >> 32)
+    m = sar(how << 32, 32)
+    by = sar(how, 32)
+    v = 0
+    for i in 0 .. l[2] {
+        v += mc_letter_place(f[G_FILE], l, get4(p, o + 8 - (w >> 32)), w)
+        set4(p, o, sar(v * m, 16) + by & 0xffffffff)
+        o += 16
+    }
+}
+fn mc_letter_place(b, l, k, w) {
+    at = l[0]
+    if k & w & 15 {
+        l[0] = at + 1
+        if k & w >> 8 & 0xff { return b[at] }
+        return 0 - b[at]
+    }
+    if k & w >> 8 & 0xff { return 0 }
+    l[0] = at + 2
+    return mc_16(b, at)
+}
+# Letter g goes into the path at x | y << 32 (its base line, 1/256 points). size in 1/16 points
+fn mc_letter_drawn(q, f, g, how) {
+    size = how[0]
+    f[G_N] = 0
+    mc_outline(f, g, 65536, 0)
+    p = f[G_POINTS]
+    i = 0
+    while i < f[G_N] {
+        e = i
+        while get4(p, e * 16 + 12) == 0 and e < f[G_N] - 1 { e += 1 }
+        mc_letter_line(q, f, i | e << 32, how)
+        i = e + 1
+    }
+}
+fn mc_letter_at(f, j, how) {
+    p = f[G_POINTS]
+    s = how[0]
+    u = f[G_UNITS]
+    return (mc_over_(mc_p32(p, j * 16) * s * 16, u) + how[1] & 0xffffffff) | how[2] - mc_over_(mc_p32(p, j * 16 + 4) * s * 16, u) << 32
+}
+fn mc_halfway(a, b) { return (sar(a << 32, 32) + sar(b << 32, 32) >> 1 & 0xffffffff) | sar(sar(a, 32) + sar(b, 32), 1) << 32 }
+# One closed line, from point i to e. Between two points beside the line lies one on it
+fn mc_letter_line(q, f, ie, how) {
+    i = ie & 0xffffffff
+    e = ie >> 32
+    if e - i < 2 { return 0 }
+    p = f[G_POINTS]
+    s = i
+    while s < e and get4(p, s * 16 + 8) & 1 == 0 { s += 1 }
+    first = mc_letter_at(f, s, how)
+    if get4(p, s * 16 + 8) & 1 == 0 { first = mc_halfway(first, mc_letter_at(f, i, how)) }
+    mc_point(q, sar(first << 32, 32), sar(first, 32))
+    held = 0
+    some = 0
+    n = e - i + 1
+    for k in 1 .. n + 1 {
+        j = (s - i + k) % n + i
+        b = mc_letter_at(f, j, how)
+        if get4(p, j * 16 + 8) & 1 {
+            if some { mc_path_bend(q, held, b) } else { mc_point(q, sar(b << 32, 32), sar(b, 32)) }
+            some = 0
+            continue
+        }
+        if some { mc_path_bend(q, held, mc_halfway(held, b)) }
+        held = b
+        some = 1
+    }
+    if some { mc_path_bend(q, held, first) }
+    mc_path_close(q)
+}
+# The character of UTF-8 text at i: its number | how many bytes << 32
+fn mc_character(s, i) {
+    c = s[i]
+    n = 1
+    if c >= 0xf0 { n = 4 c = c & 7 } else if c >= 0xe0 { n = 3 c = c & 15 } else if c >= 0xc0 { n = 2 c = c & 31 }
+    if i + n > len(s) { return 0xfffd | 1 << 32 }
+    for k in 1 .. n { c = c << 6 | s[i + k] & 63 }
+    if c > 0xffff { c = 0xfffd }
+    return c | n << 32
+}
+# How wide a line of text is, from i to its end, in 1/256 points. how: 0 the size in 1/16 points, 3 how much farther apart letters are, in 1/1000 of the size
+fn mc_line_wide(f, s, i, how) {
+    x = 0
+    last_ = -1
+    while i < len(s) {
+        c = mc_character(s, i)
+        i += c >> 32
+        c = c & 0xffffffff
+        if c == 10 { break }
+        g = mc_letter_index(f, c)
+        if last_ >= 0 { x += mc_pair(f, last_, g) + how[3] * f[G_UNITS] / 1000 }
+        x += mc_letter_wide(f, g)
+        last_ = g
+    }
+    return mc_over_(x * how[0] * 16, f[G_UNITS])
+}
+# Lines of text as outlines. x, y: where the first line begins on its base, or its middle or its end. how: 0 size in 1/16 points, 1 x and 2 y in 1/256 points,
+# 3 how far apart, 4: 0 from the left, 1 around the middle, 2 up to the right, 5: from line to line, in hundredths of the size
+fn mc_text_drawn(q, f, s, how) {
+    x0 = how[1]
+    i = 0
+    begin = 1
+    last_ = -1
+    pen = 0
+    while i < len(s) {
+        if begin { pen = 0 how[1] = x0 if how[4] > 0 { how[1] = x0 - mc_line_wide(f, s, i, how) * how[4] / 2 } begin = 0 last_ = -1 }
+        c = mc_character(s, i)
+        i += c >> 32
+        c = c & 0xffffffff
+        if c == 10 { how[2] = how[2] + how[0] * 16 * how[5] / 100 begin = 1 continue }
+        g = mc_letter_index(f, c)
+        if last_ >= 0 { pen += mc_pair(f, last_, g) + how[3] * f[G_UNITS] / 1000 }
+        last_ = g
+        at = how[1]
+        how[1] = at + mc_over_(pen * how[0] * 16, f[G_UNITS])
+        mc_letter_drawn(q, f, g, how)
+        how[1] = at
+        pen += mc_letter_wide(f, g)
+    }
+}
+# Several fonts in one file, one behind the other: how many bytes each has (4 bytes, 0 at the end), then the fonts
+fn mc_fonts(b) {
+    l = list(8)
+    n = 0
+    while n < 8 { if get4(b, n * 4) == 0 { break } n += 1 }
+    at = n * 4 + 4
+    for i in 0 .. n { k = get4(b, i * 4) l[i] = mc_font(b[at : at + k]) at += k }
+    return l
+}

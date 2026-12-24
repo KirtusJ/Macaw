@@ -1,0 +1,396 @@
+# The document: one block of bytes says everything about a picture but its points. A step of undo is the block as it was, and the old points of what changed.
+use base
+
+# ---- The block. The head, 8 bytes each
+const D_W = 0
+const D_H = 8
+const D_COUNT = 16      # how many layers. They lie one behind the other, the lowest first
+const D_NOW = 24        # which of them is worked on
+const D_SEL = 32        # the piece with the selection, a byte for each point, or 0: all is selected
+const D_NEXT = 40       # the number that the next layer gets
+const D_HEAD = 256
+# A layer
+const L_KIND = 0
+const L_PIECE = 8       # its points
+const L_X = 16          # where they begin, seen from the picture. With a sign
+const L_Y = 24
+const L_W = 32
+const L_H = 40
+const L_STRONG = 48     # its opacity, 0 to 255
+const L_WAY = 56        # how it meets what is below
+const L_FLAGS = 64
+const L_MASK = 72       # a piece with a byte for each point of the picture, or 0
+const L_ID = 80         # its number stays the same wherever it goes
+const L_P = 96          # eight numbers of its own: what an adjustment does, how a text looks
+const L_NAME = 160      # length, then at most 62 bytes
+const L_TEXT = 224      # 2 bytes length, then at most 284 bytes
+const L_SIZE = 512
+const LAYERS = 64
+const D_SIZE = 33024    # D_HEAD + LAYERS * L_SIZE
+const K_POINTS = 0
+const K_TEXT = 1
+const K_ADJUST = 2
+const F_SEEN = 1
+const F_HELD = 2        # only where the layer below is
+const F_FIRM = 4        # its opacity stays as it is when somebody paints
+const F_LOCKED = 8
+
+# ---- What is open. One list, made by mc_new
+const M_S = 0           # the store
+const M_D = 1           # the block
+const M_RING = 2        # old points and old blocks
+const M_STEPS = 3       # 64 bytes for each step: where it begins in the ring, where it ends, how many parts, its name
+const M_FIRST = 4       # steps are counted from the first there ever was. This is the oldest that is still there
+const M_AT = 5          # so many are done
+const M_LAST = 6        # so many could be done again
+const M_SAVED = 7       # tiles that this step has kept already
+const M_WHOSE = 8       # of which piece
+const M_SEEN = 9        # the picture put together: a piece
+const M_DIRTY = 10      # the box of it that has to be put together again
+const M_WHY = 11        # why something did not work
+const M_CLEAN = 12      # the step at which it was last written to a file
+const M_ROWS = 13       # room for work: rows of points
+const M_TOUCHED = 14    # 1: a step has begun
+const M_TOOL = 15       # colours, brush and so on: see tools.txt
+const M_FILE = 16       # name of the file
+const M_TABLES = 17     # tables of the adjustments
+const M_STROKE = 18     # see paint.txt
+const M_PATH = 19       # see path.txt
+const M_FONTS = 20
+const M_SAYS = 21       # what a command answers
+const M_FRESH = 22      # for each piece: 1 it was made in this step, 2 it belongs to the program. Both are not swept
+const M_SIZE_ = 24
+const STEPS = 1024
+const TILE = 64
+const ROWS = 1048576    # 16 rows of 16384 points
+const SIDE = 16384
+
+# most: bytes for points, ring: bytes for undo
+fn mc_begin_all(most, ring) {
+    m = list(M_SIZE_)
+    m[M_S] = mc_store(most)
+    m[M_D] = bytes(D_SIZE)
+    m[M_RING] = bytes(ring)
+    m[M_STEPS] = bytes(STEPS * 64)
+    m[M_SAVED] = bytes(65536)
+    m[M_ROWS] = bytes(ROWS + 4096)
+    m[M_TABLES] = bytes(LAYERS * 1032)
+    m[M_FRESH] = bytes(PIECES)
+    for i in M_FIRST .. M_LAST + 1 { m[i] = 0 }
+    m[M_WHOSE] = 0
+    m[M_SEEN] = 0
+    m[M_DIRTY] = 0
+    m[M_CLEAN] = 0
+    m[M_TOUCHED] = 0
+    return m
+}
+fn mc_no(m, why) { m[M_WHY] = why return 0 }
+fn mc_d(m, i) { return get8(m[M_D], i) }
+fn mc_width(m) { return get8(m[M_D], D_W) }
+fn mc_height(m) { return get8(m[M_D], D_H) }
+fn mc_all(m) { return mc_box(0, 0, get8(m[M_D], D_W), get8(m[M_D], D_H)) }
+fn mc_layers(m) { return get8(m[M_D], D_COUNT) }
+fn mc_now(m) { return get8(m[M_D], D_NOW) }
+# Number k of layer i
+fn mc_l(m, i, k) { return get8(m[M_D], D_HEAD + i * L_SIZE + k) }
+fn mc_l_set(m, i, k, v) { set8(m[M_D], D_HEAD + i * L_SIZE + k, v) }
+fn mc_has(m, i, flag) { return mc_l(m, i, L_FLAGS) & flag != 0 }
+fn mc_name(m, i) { a = D_HEAD + i * L_SIZE + L_NAME d = m[M_D] return d[a + 1 : a + 1 + d[a]] }
+fn mc_name_set(m, i, name) {
+    a = D_HEAD + i * L_SIZE + L_NAME
+    d = m[M_D]
+    n = mc_least(len(name), 62)
+    d[a] = n
+    paste(d, a + 1, name[0 : n])
+}
+fn mc_text(m, i) { a = D_HEAD + i * L_SIZE + L_TEXT d = m[M_D] return d[a + 2 : a + 2 + get2(d, a)] }
+fn mc_text_set(m, i, s) {
+    a = D_HEAD + i * L_SIZE + L_TEXT
+    d = m[M_D]
+    n = mc_least(len(s), 284)
+    set2(d, a, n)
+    paste(d, a + 2, s[0 : n])
+}
+fn mc_points(m, i) { return mc_piece(m[M_S], mc_l(m, i, L_PIECE)) }
+fn mc_place_of(m, i) { return mc_box(mc_l(m, i, L_X), mc_l(m, i, L_Y), mc_l(m, i, L_W), mc_l(m, i, L_H)) }
+# This box of the picture has to be put together again
+fn mc_dirty(m, b) { m[M_DIRTY] = mc_around(m[M_DIRTY], mc_common(b, mc_all(m))) }
+
+# ---- A new picture
+fn mc_new(m, w, h, colour) {
+    if w < 1 or h < 1 or w > SIDE or h > SIDE { return mc_no(m, "a side has to be between 1 and 16384 points") }
+    d = m[M_D]
+    mc_empty(d)
+    set8(d, D_W, w)
+    set8(d, D_H, h)
+    set8(d, D_NEXT, 1)
+    m[M_FIRST] = 0 m[M_AT] = 0 m[M_LAST] = 0 m[M_CLEAN] = 0 m[M_TOUCHED] = 0 m[M_WHOSE] = 0
+    m[M_FILE] = nil
+    mc_give(m[M_S], m[M_SEEN])
+    m[M_SEEN] = 0
+    mc_sweep(m)
+    p = mc_take(m[M_S], w * h * 4, 1)
+    if p == 0 { return mc_no(m, "there is not enough memory for a picture of this size") }
+    m[M_SEEN] = p
+    i = mc_layer_new(m, "Background")
+    if i < 0 { return 0 }
+    if colour >> 24 > 0 { if not mc_grow(m, i, mc_all(m)) { return 0 } mc_flood(mc_points(m, i), colour) }
+    m[M_DIRTY] = mc_all(m)
+    mc_settle(m)
+    return 1
+}
+# An empty layer above the one that is worked on. Its place, or -1
+fn mc_layer_new(m, name) {
+    n = mc_layers(m)
+    if n == LAYERS { mc_no(m, "there can be 64 layers") return -1 }
+    # one point: it grows when somebody paints on it
+    p = mc_room(m, 4)
+    if p == 0 { return -1 }
+    i = 0
+    if n > 0 { i = mc_now(m) + 1 }
+    mc_layer_at(m, i, name)
+    mc_l_set(m, i, L_PIECE, p)
+    mc_l_set(m, i, L_W, 1)
+    mc_l_set(m, i, L_H, 1)
+    return i
+}
+# Room for a layer at place i, with nothing in it but a name
+fn mc_layer_at(m, i, name) {
+    d = m[M_D]
+    n = get8(d, D_COUNT)
+    a = D_HEAD + i * L_SIZE
+    paste(d, a + L_SIZE, d[a : D_HEAD + n * L_SIZE])
+    mc_empty(d[a : a + L_SIZE])
+    set8(d, D_COUNT, n + 1)
+    set8(d, D_NOW, i)
+    set8(d, a + L_STRONG, 255)
+    set8(d, a + L_FLAGS, F_SEEN)
+    set8(d, a + L_ID, get8(d, D_NEXT))
+    set8(d, D_NEXT, get8(d, D_NEXT) + 1)
+    mc_name_set(m, i, name)
+}
+fn mc_layer_gone(m, i) {
+    d = m[M_D]
+    n = get8(d, D_COUNT)
+    a = D_HEAD + i * L_SIZE
+    paste(d, a, d[a + L_SIZE : D_HEAD + n * L_SIZE])
+    set8(d, D_COUNT, n - 1)
+    set8(d, D_NOW, mc_within(get8(d, D_NOW) - (get8(d, D_NOW) >= i and i > 0), 0, mc_most(n - 2, 0)))
+}
+# The layer with this number: its place, or -1
+fn mc_layer_of(m, id) { for i in 0 .. mc_layers(m) { if mc_l(m, i, L_ID) == id { return i } } return -1 }
+
+# ---- The store, seen from here: what no step and no layer names is free
+fn mc_room(m, n) {
+    p = mc_take(m[M_S], n, 1)
+    while p == 0 {
+        if mc_sweep(m) == 0 {
+            # the oldest step makes room
+            if m[M_FIRST] >= m[M_AT] { return mc_no(m, "there is not enough memory for this") }
+            m[M_FIRST] = m[M_FIRST] + 1
+        }
+        p = mc_take(m[M_S], n, 1)
+    }
+    m[M_FRESH][p] = 1
+    return p
+}
+fn mc_sweep(m) {
+    k = m[M_S][S_MARKS]
+    mc_empty(k)
+    k[m[M_SEEN]] = 1
+    mc_marks(k, m[M_D])
+    for i in m[M_FIRST] .. m[M_LAST] + m[M_TOUCHED] {
+        a = get8(m[M_STEPS], (i & STEPS - 1) * 64) % len(m[M_RING])
+        mc_marks(k, m[M_RING][a + 32 : a + 32 + D_SIZE])
+    }
+    f = m[M_FRESH]
+    n = 0
+    for p in 1 .. PIECES { if k[p] == 0 and f[p] == 0 and get8(m[M_S][S_PLACES], p * 16 + 8) > 0 { mc_give(m[M_S], p) n += 1 } }
+    return n
+}
+# A piece for the program itself. What was in its place before is given back
+fn mc_own(m, old, n) {
+    if old != 0 { m[M_FRESH][old] = 0 mc_give(m[M_S], old) }
+    p = mc_room(m, n)
+    if p != 0 { m[M_FRESH][p] = 2 }
+    return p
+}
+fn mc_marks(k, d) {
+    k[get8(d, D_SEL)] = 1
+    for i in 0 .. get8(d, D_COUNT) { a = D_HEAD + i * L_SIZE k[get8(d, a + L_PIECE)] = 1 k[get8(d, a + L_MASK)] = 1 }
+}
+
+# ---- Undo. A step is a row of parts in the ring. Places in the ring only grow; what is meant is the rest after dividing by its size, and no part goes over the end.
+# A part: 0 piece (0: it is the block), 8 its size with this head, 16 the box in the piece, 24 its place in the ring, then the bytes
+fn mc_step(m, name) {
+    if m[M_TOUCHED] { mc_done(m) }
+    t = m[M_STEPS]
+    # what could have been done again is gone
+    m[M_LAST] = m[M_AT]
+    if m[M_CLEAN] > m[M_AT] { m[M_CLEAN] = -1 }
+    if m[M_LAST] - m[M_FIRST] >= STEPS - 2 { m[M_FIRST] = m[M_FIRST] + 1 }
+    a = 0
+    if m[M_AT] > m[M_FIRST] { a = get8(t, (m[M_AT] - 1 & STEPS - 1) * 64 + 8) }
+    k = (m[M_AT] & STEPS - 1) * 64
+    mc_empty(t[k : k + 64])
+    n = mc_least(len(name), 39)
+    t[k + 24] = n
+    paste(t, k + 25, name[0 : n])
+    m[M_TOUCHED] = 1
+    a = mc_part_at(m, a, D_SIZE + 32)
+    set8(t, k, a)
+    set8(t, k + 8, a)
+    m[M_WHOSE] = 0
+    b = mc_part_new(m, 0, 0, D_SIZE)
+    paste(m[M_RING], b, m[M_D])
+    return 1
+}
+fn mc_step_name(m, i) { a = (i & STEPS - 1) * 64 + 24 t = m[M_STEPS] return t[a + 1 : a + 1 + t[a]] }
+# Where a part of n bytes can go, from place a on
+fn mc_part_at(m, a, n) { r = len(m[M_RING]) if a % r + n > r { a = (a / r + 1) * r } return a }
+# A new part of the step that has begun: where its bytes go. The oldest steps make room
+fn mc_part_new(m, piece, box, n) {
+    t = m[M_STEPS]
+    k = (m[M_AT] & STEPS - 1) * 64
+    a = mc_part_at(m, get8(t, k + 8), n + 32)
+    e = a + n + 32
+    while m[M_FIRST] < m[M_AT] { if e - get8(t, (m[M_FIRST] & STEPS - 1) * 64) <= len(m[M_RING]) { break } m[M_FIRST] = m[M_FIRST] + 1 }
+    if e - get8(t, k) > len(m[M_RING]) { return -1 }
+    r = m[M_RING]
+    i = a % len(r)
+    set8(r, i, piece)
+    set8(r, i + 8, e - a)
+    set8(r, i + 16, box)
+    set8(r, i + 24, a)
+    set8(t, k + 8, e)
+    set8(t, k + 16, get8(t, k + 16) + 1)
+    return i + 32
+}
+# Before points of a layer change: the tiles of box b (seen from the picture) are kept, each once in a step. 0 if they do not fit into the ring
+fn mc_keep(m, i, b) {
+    p = mc_l(m, i, L_PIECE)
+    w = mc_l(m, i, L_W)
+    b = mc_common(mc_shifted(b, 0 - mc_l(m, i, L_X), 0 - mc_l(m, i, L_Y)), mc_box(0, 0, w, mc_l(m, i, L_H)))
+    if b == 0 { return 1 }
+    if m[M_WHOSE] != p { m[M_WHOSE] = p mc_empty(m[M_SAVED]) }
+    for y in mc_y(b) / TILE .. (mc_y(b) + mc_h(b) - 1) / TILE + 1 {
+        for x in mc_x(b) / TILE .. (mc_x(b) + mc_w(b) - 1) / TILE + 1 {
+            if m[M_SAVED][y * 256 + x] == 0 { m[M_SAVED][y * 256 + x] = 1 if not mc_keep_tile(m, i, mc_box(x * TILE, y * TILE, mc_least(TILE, w - x * TILE), mc_least(TILE, mc_l(m, i, L_H) - y * TILE))) { return 0 } }
+        }
+    }
+    return 1
+}
+fn mc_keep_tile(m, i, b) {
+    a = mc_part_new(m, mc_l(m, i, L_PIECE), b, mc_w(b) * mc_h(b) * 4 + 8)
+    if a < 0 { return mc_no(m, "this change is larger than what undo can hold") }
+    r = m[M_RING]
+    set8(r, a, mc_l(m, i, L_W))
+    mc_tile(r[a + 8 : len(r)], mc_points(m, i), b, mc_l(m, i, L_W))
+    return 1
+}
+# The points of box b out of p, whose rows have w points, into o
+fn mc_tile(o, p, b, w) { n = mc_w(b) * 4 for y in 0 .. mc_h(b) { a = ((mc_y(b) + y) * w + mc_x(b)) * 4 paste(o, y * n, p[a : a + n]) } }
+# What was made in a step belongs to layers now, or to nobody
+fn mc_settle(m) { f = m[M_FRESH] for i in 0 .. PIECES { if f[i] == 1 { f[i] = 0 } } }
+# The step is over
+fn mc_done(m) {
+    if not m[M_TOUCHED] { return 0 }
+    mc_settle(m)
+    m[M_TOUCHED] = 0
+    m[M_AT] = m[M_AT] + 1
+    m[M_LAST] = m[M_AT]
+    return 1
+}
+# It is taken back, as if it had never begun
+fn mc_cancel(m) {
+    if not m[M_TOUCHED] { return 0 }
+    mc_swap(m, m[M_AT], 1)
+    m[M_TOUCHED] = 0
+    mc_settle(m)
+    return 1
+}
+fn mc_undo(m) {
+    mc_done(m)
+    if m[M_AT] <= m[M_FIRST] { return 0 }
+    m[M_AT] = m[M_AT] - 1
+    mc_swap(m, m[M_AT], 1)
+    return 1
+}
+fn mc_redo(m) {
+    if m[M_TOUCHED] or m[M_AT] >= m[M_LAST] { return 0 }
+    mc_swap(m, m[M_AT], 0)
+    m[M_AT] = m[M_AT] + 1
+    return 1
+}
+# Step k and the picture change places. Going back the last part comes first: a tile can have been kept twice
+fn mc_swap(m, k, back) {
+    t = m[M_STEPS]
+    k = (k & STEPS - 1) * 64
+    r = m[M_RING]
+    n = get8(t, k + 16)
+    w = mc_width(m)
+    h = mc_height(m)
+    a = get8(t, k)
+    # where the parts are, in their order
+    l = bytes(n * 8)
+    for i in 0 .. n { a = mc_next_part(m, a) set8(l, i * 8, a) a += get8(r, a % len(r) + 8) }
+    for i in 0 .. n {
+        j = i
+        if back { j = n - 1 - i }
+        a = get8(l, j * 8) % len(r)
+        if get8(r, a) == 0 { mc_swap_bytes(m[M_D], r[a + 32 : a + 32 + D_SIZE], m[M_ROWS]) } else { mc_swap_tile(m, r[a : a + get8(r, a + 8)]) }
+    }
+    m[M_WHOSE] = 0
+    if w != mc_width(m) or h != mc_height(m) { mc_resized(m) }
+    m[M_DIRTY] = mc_all(m)
+}
+# The next part from place a on: if there is none here, it is at the beginning of the ring
+fn mc_next_part(m, a) {
+    r = m[M_RING]
+    i = a % len(r)
+    if len(r) - i >= 32 { if get8(r, i + 8) > 0 and get8(r, i + 24) == a { return a } }
+    return (a / len(r) + 1) * len(r)
+}
+fn mc_swap_bytes(a, b, room) { n = len(a) paste(room, 0, a) paste(a, 0, b[0 : n]) paste(b, 0, room[0 : n]) }
+fn mc_swap_tile(m, t) {
+    b = get8(t, 16)
+    p = mc_piece(m[M_S], get8(t, 0))
+    w = get8(t, 32)
+    n = mc_w(b) * 4
+    for y in 0 .. mc_h(b) { a = ((mc_y(b) + y) * w + mc_x(b)) * 4 mc_swap_bytes(p[a : a + n], t[40 + y * n : 40 + y * n + n], m[M_ROWS]) }
+}
+# The picture has another size: what it is put together in has to have it too
+fn mc_resized(m) {
+    mc_give(m[M_S], m[M_SEEN])
+    m[M_SEEN] = 0
+    m[M_SEEN] = mc_room(m, mc_width(m) * mc_height(m) * 4)
+    m[M_DIRTY] = mc_all(m)
+    return m[M_SEEN] != 0
+}
+# Was anything changed since it was written to a file?
+fn mc_changed(m) { return m[M_AT] != m[M_CLEAN] or m[M_TOUCHED] }
+
+# ---- A layer grows so that box b of the picture lies in it. 0 if there is no room
+fn mc_grow(m, i, b) {
+    o = mc_place_of(m, i)
+    n = mc_around(o, b)
+    if n == o { return 1 }
+    if mc_w(n) > SIDE or mc_h(n) > SIDE { return mc_no(m, "a layer can have 16384 points on each side") }
+    p = mc_room(m, mc_w(n) * mc_h(n) * 4)
+    if p == 0 { return 0 }
+    s = mc_points(m, i)
+    d = mc_piece(m[M_S], p)
+    k = mc_w(o) * 4
+    at = ((mc_y(o) - mc_y(n)) * mc_w(n) + mc_x(o) - mc_x(n)) * 4
+    for y in 0 .. mc_h(o) { paste(d, at, s[y * k : y * k + k]) at += mc_w(n) * 4 }
+    mc_put(m, i, p, n)
+    return 1
+}
+# Layer i has other points: piece p, in box b
+fn mc_put(m, i, p, b) {
+    mc_l_set(m, i, L_PIECE, p)
+    mc_l_set(m, i, L_X, mc_x(b))
+    mc_l_set(m, i, L_Y, mc_y(b))
+    mc_l_set(m, i, L_W, mc_w(b))
+    mc_l_set(m, i, L_H, mc_h(b))
+}

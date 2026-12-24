@@ -1,0 +1,258 @@
+# What changes all points of a layer at once. The result is a piece of its own, so undo keeps the old one and copies nothing
+use base, doc, show, adjust, tools, paint, path, letters
+
+# The layer that is worked on, ready for a filter: its place, or -1. The step has begun
+fn mc_filter_begin(m, name) {
+    mc_step(m, name)
+    i = mc_paintable(m)
+    if i < 0 { mc_cancel(m) }
+    return i
+}
+# Piece q takes the place of the points of layer i, where something is selected. The step ends
+fn mc_filter_end(m, i, q) {
+    if q == 0 { mc_cancel(m) return 0 }
+    k = mc_d(m, D_SEL)
+    w = mc_l(m, i, L_W)
+    p = mc_points(m, i)
+    d = mc_piece(m[M_S], q)
+    firm = mc_has(m, i, F_FIRM)
+    if k != 0 or firm {
+        c = mc_row(m, R_COVER, w)
+        o = mc_row(m, R_LAYER, w * 4)
+        for y in 0 .. mc_l(m, i, L_H) {
+            a = y * w * 4
+            paste(o, 0, p[a : a + w * 4])
+            if firm { host(5, "mc_alpha", c, o) host(5, "mc_solid", d[a : a + w * 4]) host(5, "mc_fade", d[a : a + w * 4], c, 255) }
+            if k != 0 { mc_sel_on_row(m, c, y + mc_l(m, i, L_Y), mc_l(m, i, L_X)) host(5, "mc_mix", o, d[a : a + w * 4], c) paste(d, a, o) }
+        }
+    }
+    mc_put(m, i, q, mc_place_of(m, i))
+    mc_dirty(m, mc_place_of(m, i))
+    mc_done(m)
+    return 1
+}
+# What is selected in row y of the picture, for a layer that begins at x
+fn mc_sel_on_row(m, c, y, x) {
+    mc_empty(c)
+    w = mc_width(m)
+    if y < 0 or y >= mc_height(m) { return 0 }
+    a = mc_most(x, 0)
+    e = mc_least(x + len(c), w)
+    if a < e { paste(c, a - x, mc_piece(m[M_S], mc_d(m, D_SEL))[y * w + a : y * w + e]) }
+}
+# ---- Row by row: what an adjustment does, once. p: the numbers of the adjustment
+fn mc_adjust_once(m, p, name) {
+    i = mc_filter_begin(m, name)
+    if i < 0 { return 0 }
+    t = bytes(1024)
+    mc_table_for(t, p)
+    q = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+    if q != 0 { w = mc_l(m, i, L_W) * 4 d = mc_piece(m[M_S], q) for y in 0 .. mc_l(m, i, L_H) { mc_adjust_row(d[y * w : y * w + w], t, p) } }
+    return mc_filter_end(m, i, q)
+}
+fn mc_copied_piece(m, p) { q = mc_room(m, len(mc_piece(m[M_S], p))) if q != 0 { paste(mc_piece(m[M_S], q), 0, mc_piece(m[M_S], p)) } return q }
+
+# ---- Blurred: sigma in 1/16 points. Of piece p with w x h points. A new piece, or 0
+fn mc_blurred(m, p, wh, sigma) {
+    w = wh & 0xffffffff
+    h = wh >> 32
+    q = mc_room(m, w * h * 4)
+    a = mc_room(m, w * h * 8)
+    b = mc_room(m, w * h * 8)
+    if q == 0 or a == 0 or b == 0 { return 0 }
+    k = bytes(128)
+    mc_weights(k, sigma)
+    for y in 0 .. h { mc_blur_first(m, mc_piece(m[M_S], p)[y * w * 4 : (y + 1) * w * 4], mc_piece(m[M_S], a)[y * w * 8 : (y + 1) * w * 8], mc_two(k, sigma)) }
+    host(5, "mc_turned", mc_piece(m[M_S], b), mc_piece(m[M_S], a), w | h << 32)
+    for x in 0 .. w { mc_blur_second(m, mc_piece(m[M_S], b)[x * h * 8 : (x + 1) * h * 8], k, sigma) }
+    host(5, "mc_turned", mc_piece(m[M_S], a), mc_piece(m[M_S], b), h | w << 32)
+    for y in 0 .. h { host(5, "mc_narrow", mc_piece(m[M_S], q)[y * w * 4 : (y + 1) * w * 4], mc_piece(m[M_S], a)[y * w * 8 : (y + 1) * w * 8]) }
+    mc_give(m[M_S], a)
+    mc_give(m[M_S], b)
+    return q
+}
+fn mc_two(a, b) { l = list(2) l[0] = a l[1] = b return l }
+fn mc_blur_first(m, s, d, l) {
+    r = mc_row(m, R_WIDE, len(d))
+    host(5, "mc_wide", r, s)
+    mc_blur_row(m, len(s) / 4, l[0], l[1])
+    paste(d, 0, r)
+}
+fn mc_blur_second(m, d, k, sigma) { r = mc_row(m, R_WIDE, len(d)) paste(r, 0, d) mc_blur_row(m, len(d) / 8, k, sigma) paste(d, 0, r) }
+# n points in R_WIDE. Narrow ones with their own weights, wide ones by three boxes with the same spread
+fn mc_blur_row(m, n, k, sigma) {
+    a = mc_row(m, R_WIDE, n * 8)
+    b = mc_row(m, R_WIDE2, n * 8)
+    if get4(k, 0) > 0 { host(5, "mc_weighted", b, a, k) paste(a, 0, b) return 0 }
+    # box widths whose spread is that of the curve: Kovesi. The first are narrower by 2 than the others
+    v = 12 * sigma * sigma / 256
+    l = mc_root(v / 3 + 1)
+    if l & 1 == 0 { l -= 1 }
+    few = mc_within(mc_over_(3 * l * l + 12 * l + 9 - v, 4 * l + 4), 0, 3)
+    for i in 0 .. 3 { r = (l - 1) / 2 + (i >= few) host(5, "mc_box", b, a, mc_least(r, 5000)) paste(a, 0, b) }
+}
+# The weights of a curve for a small sigma, together 32768. For a large one none
+fn mc_weights(k, sigma) {
+    r = mc_over_(sigma * 3, 16) + 1
+    if r > 30 { return 0 }
+    all = 0
+    sum = 0
+    l = bytes(256)
+    # e to the power of -x^2 / 2 sigma^2, times 2^30: each from the one before, by the row of e^x
+    for i in 0 .. r + 1 { v = mc_fall(i * i * 128 * 65536 / mc_most(sigma * sigma, 1)) set8(l, i * 8, v) all += v * (1 + (i > 0)) }
+    for i in 1 .. r + 1 { v = mc_over_(get8(l, i * 8) * 32768, all) set4(k, 4 + i * 4, v) sum += 2 * v }
+    set4(k, 4, 32768 - sum)
+    set4(k, 0, r)
+}
+# e to the power of -x, x in 1/65536, times 2^30
+fn mc_fall(x) {
+    if x > 20 * 65536 { return 0 }
+    r = MC_ONE
+    # half a step at a time: e to the power of -1/2 is 0.6065306597
+    while x >= 32768 { r = r * 651257336 >> 30 x -= 32768 }
+    x = x << 14
+    s = MC_ONE - x + (x * x >> 31) - (x * x >> 30) * x / 6442450944 + (x * x >> 30) * (x * x >> 30) / 25769803776 - ((x * x >> 30) * (x * x >> 30) >> 30) * x / 128849018880
+    return r * s >> 30
+}
+fn mc_blur(m, sigma) { i = mc_filter_begin(m, "Blur") if i < 0 { return 0 } return mc_filter_end(m, i, mc_blurred(m, mc_l(m, i, L_PIECE), mc_l(m, i, L_W) | mc_l(m, i, L_H) << 32, sigma)) }
+fn mc_sharpen(m, sigma, how) {
+    i = mc_filter_begin(m, "Sharpen")
+    if i < 0 { return 0 }
+    b = mc_blurred(m, mc_l(m, i, L_PIECE), mc_l(m, i, L_W) | mc_l(m, i, L_H) << 32, sigma)
+    q = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+    if b == 0 or q == 0 { mc_cancel(m) return 0 }
+    host(5, "mc_sharper", mc_piece(m[M_S], q), mc_piece(m[M_S], b), how)
+    mc_give(m[M_S], b)
+    return mc_filter_end(m, i, q)
+}
+fn mc_grained(m, how, alike_) {
+    i = mc_filter_begin(m, "Grain")
+    if i < 0 { return 0 }
+    q = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+    if q == 0 { mc_cancel(m) return 0 }
+    p = bytes(32)
+    w = mc_l(m, i, L_W) * 4
+    for y in 0 .. mc_l(m, i, L_H) { set4(p, 4, y) set4(p, 8, 7) set4(p, 12, how) set4(p, 16, alike_) host(5, "mc_grain", mc_piece(m[M_S], q)[y * w : y * w + w], p) }
+    return mc_filter_end(m, i, q)
+}
+# Squares of n points, each with the middle of its colours
+fn mc_squares(m, n) {
+    i = mc_filter_begin(m, "Squares")
+    if i < 0 { return 0 }
+    w = mc_l(m, i, L_W)
+    h = mc_l(m, i, L_H)
+    q = mc_room(m, w * h * 4)
+    if q == 0 { mc_cancel(m) return 0 }
+    s = mc_points(m, i)
+    d = mc_piece(m[M_S], q)
+    many = (w + n - 1) / n
+    p = bytes(64)
+    set8(p, 0, w) set8(p, 8, h) set8(p, 40, n * 256)
+    r = mc_row(m, R_LAYER, many * 4)
+    o = mc_row(m, R_GROUP, w * 4)
+    y = 0
+    while y < h {
+        set8(p, 16, y * 256)
+        set8(p, 24, mc_least(y + n, h) * 256)
+        host(5, "mc_smaller", r, s, p)
+        for x in 0 .. w { set4(o, x * 4, get4(r, x / n * 4)) }
+        for k in y .. mc_least(y + n, h) { paste(d, k * w * 4, o) }
+        y += n
+    }
+    return mc_filter_end(m, i, q)
+}
+# Each point from its neighbours. which: 0 edges, 1 raised, 2 lines drawn, 3 softly
+# for each: what the sum is divided by, what is added, 1 if below 0 counts as above, and the nine weights
+data MC_FELT = "1 0 0 -1 -1 -1 -1 8 -1 -1 -1 -1 1 128 0 -2 -1 0 -1 0 1 0 1 2 1 0 1 -1 -1 -1 -1 8 -1 -1 -1 -1 9 0 0 1 1 1 1 1 1 1 1 1 "
+fn mc_felt_by(m, which) {
+    i = mc_filter_begin(m, "Neighbours")
+    if i < 0 { return 0 }
+    q = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+    if q == 0 { mc_cancel(m) return 0 }
+    p = bytes(320)
+    w = mc_l(m, i, L_W)
+    set8(p, 0, w)
+    set8(p, 8, mc_l(m, i, L_H))
+    k = which * 12
+    set8(p, 24, 1)
+    set8(p, 32, mc_number_at(MC_FELT, k))
+    set8(p, 40, mc_number_at(MC_FELT, k + 1))
+    set8(p, 48, mc_number_at(MC_FELT, k + 2))
+    for j in 0 .. 9 { set8(p, 64 + j * 8, mc_number_at(MC_FELT, k + 3 + j)) }
+    for y in 0 .. mc_l(m, i, L_H) { set8(p, 16, y) host(5, "mc_felt", mc_piece(m[M_S], q)[y * w * 4 : y * w * 4 + w * 4], mc_points(m, i), p) }
+    return mc_filter_end(m, i, q)
+}
+# Number k of a list with spaces between them
+fn mc_number_at(l, k) { i = 0 loop { while l[i] == ' ' { i += 1 } if k == 0 { return number(l[i : len(l)]) } i = find(l, ' ', i) k -= 1 } }
+
+# ---- How far it is to what is covered. k: a piece with a byte for each point; it becomes larger by n (1/16 points), with a soft edge. Smaller: turn it round before and after
+# Each point finds the nearest one that is covered at all. How much that one is covered says where in it the edge lies, so soft edges stay soft
+fn mc_grown(m, k, n) {
+    w = mc_width(m)
+    h = mc_height(m)
+    a = mc_room(m, w * h * 4)
+    if a == 0 { return 0 }
+    d = mc_piece(m[M_S], k)
+    s = mc_piece(m[M_S], a)
+    # first up and down: how many rows it is to the next covered point, and how much it is covered
+    for y in 0 .. h { mc_far_row(d[y * w : y * w + w], s[y * w * 4 : y * w * 4 + w * 4], s, y * w) }
+    y = h - 1
+    while y > 0 { y -= 1 mc_far_up(s[y * w * 4 : y * w * 4 + w * 4], s[y * w * 4 + w * 4 : y * w * 4 + w * 8]) }
+    # then across: the nearest of all, by the lowest of many bowls (Felzenszwalb and Huttenlocher)
+    v = bytes(w * 8 + 16)
+    z = bytes(w * 8 + 16)
+    for y in 0 .. h { mc_far_across(s[y * w * 4 : y * w * 4 + w * 4], d[y * w : y * w + w], v, z) mc_edge_soft(d[y * w : y * w + w], v, z, n) }
+    mc_give(m[M_S], a)
+    return 1
+}
+const FAR = 7680000     # 30000 rows, times 256
+# In o: rows * 256 + 255 - how much it is covered. The smaller of the row's own and the one above
+fn mc_far_row(d, o, s, at) {
+    for x in 0 .. len(d) {
+        v = FAR
+        if d[x] != 0 { v = 255 - d[x] } else if at > 0 { v = mc_least(get4(s, (at - len(d) + x) * 4) + 256, FAR) }
+        set4(o, x * 4, v)
+    }
+}
+fn mc_far_up(o, below) { i = 0 while i < len(o) { v = get4(below, i) + 256 if v < get4(o, i) { set4(o, i, v) } i += 4 } }
+# Row s holds distances down. Afterwards z says in 1/256 from where on which point of v is the nearest
+fn mc_far_across(s, d, v, z) {
+    k = 0
+    set8(v, 0, get4(s, 0) << 16)
+    set8(z, 0, -1 << 40)
+    for q in 1 .. len(d) {
+        c = get4(s, q * 4)
+        if c >= FAR { continue }
+        f = (c >> 8) * (c >> 8) + q * q
+        t = 0
+        loop {
+            p = get8(v, k * 8)
+            g = p >> 24
+            p = p & 0xffff
+            # where both bowls meet
+            t = (f - g * g - p * p) * 128 / (q - p)
+            if g >= 30000 { t = get8(z, k * 8) - 1 }
+            if t > get8(z, k * 8) { break }
+            if k == 0 { k = -1 t = -1 << 40 break }
+            k -= 1
+        }
+        k += 1
+        set8(v, k * 8, q | c << 16)
+        set8(z, k * 8, t)
+    }
+    set8(z, k * 8 + 8, 1 << 40)
+}
+fn mc_edge_soft(d, v, z, n) {
+    if get8(v, 0) >> 24 >= 30000 { return 0 }
+    k = 0
+    full = n * 16 + 128
+    for x in 0 .. len(d) {
+        while get8(z, k * 8 + 8) < x * 256 { k += 1 }
+        p = get8(v, k * 8)
+        g = p >> 24
+        e = x - (p & 0xffff)
+        o = full - 128 + 255 - (p >> 16 & 255)
+        if e != 0 or g != 0 { o -= mc_root((e * e + g * g) << 16) }
+        d[x] = mc_within(o, 0, 255)
+    }
+}

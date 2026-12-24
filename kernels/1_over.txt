@@ -263,3 +263,16 @@ fn mc_mix(d: write u32[n], n, s: read u32[m], m, c: read u8[k], k)
     -> more
   link done
     return
+
+# Every point is there completely
+fn mc_solid(d: write u32[n], n)
+    i = 0
+  link more
+    if i >= n -> done
+    a: u64 = d[i]
+    a |= 0xff000000
+    d[i] = a
+    i += 1
+    -> more
+  link done
+    return

@@ -1,0 +1,428 @@
+# The one way in. Each thing that can be done is a line of text: a word, and what belongs to it. `help` of the command lists them (guide/commands.md).
+# A line that begins with # is a remark. Numbers can have a point: 12.5. Colours are #rrggbb, #rrggbbaa or a name. Words with spaces stand between "
+use base, doc, show, adjust, tools, paint, path, letters, filter, move
+
+# ---- Reading a line. r: the line, and how far it was read
+fn mc_line(s) { r = list(2) r[0] = s r[1] = 0 return r }
+fn mc_word(r) {
+    s = r[0]
+    i = r[1]
+    while i < len(s) { if s[i] > ' ' and s[i] != ',' { break } i += 1 }
+    if i == len(s) { r[1] = i return "" }
+    if s[i] == '"' {
+        e = i + 1
+        while e < len(s) { if s[e] == '"' { break } if s[e] == 92 { e += 1 } e += 1 }
+        e = mc_least(e, len(s))
+        r[1] = mc_least(e + 1, len(s))
+        return mc_plain(s[i + 1 : e])
+    }
+    e = i
+    while e < len(s) { if s[e] <= ' ' or s[e] == ',' { break } e += 1 }
+    r[1] = e
+    return s[i : e]
+}
+# \n is a new line, \" a quotation mark
+fn mc_plain(s) {
+    if find(s, 92, 0) == len(s) { return s }
+    o = bytes(len(s))
+    n = 0
+    i = 0
+    while i < len(s) {
+        c = s[i]
+        if c == 92 and i + 1 < len(s) { i += 1 c = s[i] if c == 'n' { c = 10 } }
+        o[n] = c
+        n += 1
+        i += 1
+    }
+    return o[0 : n]
+}
+# The rest of the line, without quotation marks around it
+fn mc_rest(r) {
+    s = r[0]
+    i = r[1]
+    while i < len(s) { if s[i] != ' ' { break } i += 1 }
+    if i < len(s) { if s[i] == '"' { return mc_word(r) } }
+    r[1] = len(s)
+    return s[i : len(s)]
+}
+fn mc_more(r) { s = r[0] i = r[1] while i < len(s) { if s[i] > ' ' and s[i] != ',' { return 1 } i += 1 } return 0 }
+fn mc_is_number(w) {
+    if len(w) == 0 { return 0 }
+    i = w[0] == '-' or w[0] == '+'
+    n = 0
+    points_ = 0
+    while i < len(w) { if w[i] == '.' { points_ += 1 } else if w[i] >= '0' and w[i] <= '9' { n += 1 } else { return 0 } i += 1 }
+    return n > 0 and n < 12 and points_ < 2
+}
+# The next number, times `by`, to the nearest. `other` if there is none
+fn mc_num(r, by, other) {
+    at = r[1]
+    w = mc_word(r)
+    if len(w) > 1 { if w[len(w) - 1] == '%' { w = w[0 : len(w) - 1] } }
+    if not mc_is_number(w) { r[1] = at return other }
+    return mc_worth(w, by)
+}
+fn mc_worth(w, by) {
+    way = 1
+    i = 0
+    if w[0] == '-' { way = -1 i = 1 }
+    if w[0] == '+' { i = 1 }
+    e = find(w, '.', 0)
+    v = 0
+    while i < e { v = v * 10 + w[i] - 48 i += 1 }
+    v = v * by * 10000
+    k = by * 1000
+    i = e + 1
+    while i < len(w) and k > 0 { v += (w[i] - 48) * k k = k / 10 i += 1 }
+    return way * ((v + 5000) / 10000)
+}
+# Where w stands in a list of words that end with \0, or -1
+fn mc_which(l, w) {
+    if len(w) == 0 { return -1 }
+    a = 0
+    i = 0
+    while a < len(l) { e = find(l, 0, a) if l[a : e] == w { return i } a = e + 1 i += 1 }
+    return -1
+}
+data MC_COLOURS = "black\0white\0red\0green\0blue\0yellow\0orange\0grey\0scarlet\0ivory\0gold\0sky\0navy\0teal\0brown\0pink\0purple\0none\0"
+data MC_COLOUR_IS = 1e 1b 1b ff ff ff ff ff 3d 26 d7 ff 57 9d 3f ff d1 6f 1f ff 3d c8 ff ff 2b 8a f2 ff 8a 8a 8a ff 2e 24 c8 ff d6 ed f7 ff 1c b0 f2 ff e8 bf 6c ff 4a 2a 14 ff 86 8f 12 ff 2f 4a 7a ff a8 8c f0 ff b8 4a 7c ff 00 00 00 00
+# A colour: #rgb, #rrggbb, #rrggbbaa or a name. -1 if it is none
+fn mc_colour(w) {
+    i = mc_which(MC_COLOURS, w)
+    if i >= 0 { return get4(MC_COLOUR_IS, i * 4) }
+    if len(w) == 0 { return -1 }
+    if w[0] == '#' { w = w[1 : len(w)] }
+    if len(w) != 3 and len(w) != 6 and len(w) != 8 { return -1 }
+    v = 0
+    for i in 0 .. len(w) {
+        c = w[i] | 32
+        if c >= '0' and c <= '9' { c -= 48 } else if c >= 'a' and c <= 'f' { c -= 87 } else { return -1 }
+        v = v << 4 | c
+        if len(w) == 3 { v = v << 4 | c }
+    }
+    if len(w) == 8 { return v >> 8 | (v & 255) << 24 }
+    return v | 0xff000000
+}
+fn mc_next_colour(r, other) { at = r[1] c = mc_colour(mc_word(r)) if c < 0 { r[1] = at return other } return c }
+
+# ---- The words. Others that mean the same stand in the second list, each with the first
+data MC_VERBS = "new\0open\0place\0save\0layer\0select\0colour\0ground\0pen\0brush\0draw\0set\0stroke\0erase\0clone\0fill\0clear\0bucket\0ramp\0box\0oval\0circle\0line\0smooth\0shape\0path\0text\0words\0move\0turn\0stretch\0mirror\0crop\0frame\0size\0blur\0sharpen\0grain\0squares\0edges\0raised\0drawn\0soften\0shadow\0outline\0invert\0grey\0light\0hue\0levels\0curve\0steps\0border\0tone\0warm\0adjust\0undo\0redo\0opacity\0way\0info\0"
+const V_NEW = 0
+const V_OPEN = 1
+const V_PLACE = 2
+const V_SAVE = 3
+const V_LAYER = 4
+const V_SELECT = 5
+const V_COLOUR = 6
+const V_GROUND = 7
+const V_PEN = 8
+const V_BRUSH = 9
+const V_DRAW = 10
+const V_SET = 11
+const V_STROKE = 12
+const V_ERASE = 13
+const V_CLONE = 14
+const V_FILL = 15
+const V_CLEAR = 16
+const V_BUCKET = 17
+const V_RAMP = 18
+const V_BOX = 19
+const V_OVAL = 20
+const V_CIRCLE = 21
+const V_LINE = 22
+const V_SMOOTH = 23
+const V_SHAPE = 24
+const V_PATH = 25
+const V_TEXT = 26
+const V_WORDS = 27
+const V_MOVE = 28
+const V_TURN = 29
+const V_STRETCH = 30
+const V_MIRROR = 31
+const V_CROP = 32
+const V_FRAME = 33
+const V_SIZE = 34
+const V_BLUR = 35
+const V_SHARPEN = 36
+const V_GRAIN = 37
+const V_SQUARES = 38
+const V_EDGES = 39
+const V_RAISED = 40
+const V_DRAWN = 41
+const V_SOFTEN = 42
+const V_SHADOW = 43
+const V_OUTLINE = 44
+const V_INVERT = 45
+const V_GREY = 46
+const V_LIGHT = 47
+const V_HUE = 48
+const V_LEVELS = 49
+const V_CURVE = 50
+const V_STEPS = 51
+const V_BORDER = 52
+const V_TONE = 53
+const V_WARM = 54
+const V_ADJUST = 55
+const V_UNDO = 56
+const V_REDO = 57
+const V_OPACITY = 58
+const V_WAY = 59
+const V_INFO = 60
+data MC_SAME = "color\0colour\0background\0ground\0rect\0box\0rectangle\0box\0ellipse\0oval\0polygon\0shape\0star\0shape\0gradient\0ramp\0rotate\0turn\0scale\0stretch\0flip\0mirror\0canvas\0frame\0resize\0size\0noise\0grain\0pixelate\0squares\0emboss\0raised\0desaturate\0grey\0gray\0grey\0brightness\0light\0posterize\0steps\0threshold\0border\0duotone\0tone\0blend\0way\0export\0save\0eraser\0erase\0paint\0stroke\0"
+fn mc_verb(w) {
+    k = mc_which(MC_VERBS, w)
+    if k >= 0 { return k }
+    i = mc_which(MC_SAME, w)
+    if i < 0 or i & 1 { return -1 }
+    return mc_which(MC_VERBS, mc_nth(MC_SAME, i + 1))
+}
+# Does one line. 1 if it worked, otherwise 0 and M_WHY says why not
+fn mc_do(m, l) {
+    m[M_WHY] = nil
+    m[M_SAYS] = nil
+    r = mc_line(l)
+    w = mc_word(r)
+    if len(w) == 0 { return 1 }
+    if w[0] == '#' { return 1 }
+    k = mc_verb(w)
+    if k < 0 { return mc_no(m, join("there is no command `", w[0 : mc_least(len(w), 40)], "`")) }
+    if mc_width(m) == 0 and k != V_NEW and k != V_OPEN and k != V_INFO and (k < V_COLOUR or k > V_SET) { return mc_no(m, "there is no picture yet. `new 800 600` makes one") }
+    # each group of commands in a function of its own
+    if k <= V_SAVE { return mc_do_files(m, r, k) }
+    if k == V_LAYER { return mc_do_layer(m, r) }
+    if k == V_SELECT { return mc_do_select(m, r) }
+    if k <= V_SET { return mc_do_tools(m, r, k) }
+    if k <= V_RAMP { return mc_do_paint(m, r, k) }
+    if k <= V_PATH { return mc_do_shape(m, r, k) }
+    if k <= V_WORDS { return mc_do_text(m, r, k) }
+    if k <= V_SIZE { return mc_do_move(m, r, k) }
+    if k <= V_OUTLINE { return mc_do_filter(m, r, k) }
+    if k <= V_WARM { p = bytes(64) if not mc_adjust_read(m, r, k, p) { return 0 } return mc_adjust_once(m, p, "Colours") }
+    return mc_do_rest(m, r, k)
+}
+fn mc_need(m, s) { return mc_no(m, join("this needs ", s)) }
+
+fn mc_do_files(m, r, k) {
+    if k == V_NEW {
+        w = mc_num(r, 1, 0)
+        h = mc_num(r, 1, 0)
+        if w < 1 or h < 1 { return mc_need(m, "a width and a height: new 800 600") }
+        return mc_new(m, w, h, mc_next_colour(r, 0xffffffff))
+    }
+    if k == V_SAVE { return mc_write(m, mc_rest(r)) }
+    f = mc_rest(r)
+    if len(f) == 0 { return mc_need(m, "the name of a file") }
+    b = mc_here_read(f)
+    if kind(b) != 2 { return mc_no(m, join("there is no file `", f[0 : mc_least(len(f), 80)], "`")) }
+    if k == V_OPEN { return mc_open_file(m, b, f) }
+    return mc_place_file(m, b, f)
+}
+
+# ---- Layers
+data MC_LAYER = "new\0copy\0delete\0up\0down\0top\0bottom\0pick\0name\0show\0hide\0hold\0free\0lock\0unlock\0firm\0loose\0merge\0flatten\0mask\0unmask\0points\0cut\0"
+fn mc_do_layer(m, r) {
+    k = mc_which(MC_LAYER, mc_word(r))
+    i = mc_now(m)
+    if k == 1 { return mc_layer_copy(m, 0) }
+    if k == 17 { return mc_merge(m) }
+    if k == 18 { return mc_flat(m) }
+    if k == 22 { return mc_layer_copy(m, 1) }
+    if k == 7 {
+        w = mc_rest(r)
+        for j in 0 .. mc_layers(m) { if mc_name(m, j) == w { set8(m[M_D], D_NOW, j) return 1 } }
+        if mc_is_number(w) { j = number(w) - 1 if j >= 0 and j < mc_layers(m) { set8(m[M_D], D_NOW, j) return 1 } }
+        return mc_no(m, "there is no layer with this name or number. The lowest is number 1")
+    }
+    if k < 0 { return mc_need(m, "one of: new copy cut delete up down top bottom pick name show hide hold free lock unlock firm loose merge flatten mask unmask points") }
+    names = "New layer\0\0Delete layer\0Layer up\0Layer down\0Layer to the top\0Layer to the bottom\0\0Name\0Show layer\0Hide layer\0Hold to the layer below\0Let go\0Lock\0Unlock\0Keep opacity\0Free opacity\0\0\0Mask\0Mask away\0Text to points\0"
+    mc_step(m, mc_nth(names, k))
+    ok = 1
+    if k == 0 { w = mc_rest(r) if len(w) == 0 { w = join("Layer ", decimal(mc_layers(m) + 1)) } ok = mc_layer_new(m, w) >= 0 }
+    else if k == 2 { if mc_layers(m) == 1 { ok = mc_no(m, "a picture keeps at least one layer") } else { mc_layer_gone(m, i) } }
+    else if k < 7 { mc_layer_goes(m, i, k) }
+    else if k == 8 { mc_name_set(m, i, mc_rest(r)) }
+    else if k < 17 {
+        f = mc_flag_of(k)
+        v = mc_l(m, i, L_FLAGS)
+        if k & 1 { mc_l_set(m, i, L_FLAGS, v | f) } else { mc_l_set(m, i, L_FLAGS, (v | f) ^ f) }
+        if k == 11 and i == 0 { ok = mc_no(m, "there is no layer below this one") }
+    }
+    else if k == 19 { ok = mc_mask_from(m, i) }
+    else if k == 20 { mc_l_set(m, i, L_MASK, 0) }
+    else if k == 21 { if mc_l(m, i, L_KIND) != K_TEXT { ok = mc_no(m, "this layer is no text") } mc_l_set(m, i, L_KIND, K_POINTS) }
+    return mc_ended(m, ok)
+}
+fn mc_ended(m, ok) { if not ok { mc_cancel(m) return 0 } mc_dirty(m, mc_all(m)) mc_done(m) return 1 }
+# 9 show, 11 hold, 13 lock, 15 firm, and the number behind each takes it back
+fn mc_flag_of(k) { if k < 11 { return F_SEEN } if k < 13 { return F_HELD } if k < 15 { return F_LOCKED } return F_FIRM }
+fn mc_layer_goes(m, i, k) {
+    n = mc_layers(m)
+    to = i
+    if k == 3 { to = mc_least(i + 1, n - 1) }
+    if k == 4 { to = mc_most(i - 1, 0) }
+    if k == 5 { to = n - 1 }
+    if k == 6 { to = 0 }
+    mc_layer_to(m, i, to)
+}
+fn mc_layer_to(m, i, to) {
+    d = m[M_D]
+    while i != to {
+        j = i + 1
+        if to < i { j = i - 1 }
+        a = D_HEAD + i * L_SIZE
+        b = D_HEAD + j * L_SIZE
+        mc_swap_bytes(d[a : a + L_SIZE], d[b : b + L_SIZE], m[M_ROWS])
+        i = j
+    }
+    # the lowest has nothing to hold on to
+    mc_l_set(m, 0, L_FLAGS, (mc_l(m, 0, L_FLAGS) | F_HELD) ^ F_HELD)
+    set8(d, D_NOW, to)
+}
+# The selection becomes the mask of the layer, or all of it is seen
+fn mc_mask_from(m, i) {
+    k = mc_cover_new(m)
+    if k == 0 { return 0 }
+    p = mc_piece(m[M_S], k)
+    if mc_d(m, D_SEL) != 0 { paste(p, 0, mc_piece(m[M_S], mc_d(m, D_SEL))) } else { mc_full(p) }
+    mc_l_set(m, i, L_MASK, k)
+    return 1
+}
+
+# ---- Selections
+data MC_SELECT = "all\0none\0invert\0box\0oval\0path\0like\0grow\0shrink\0soft\0layer\0"
+data MC_HOWS = "alone\0add\0less\0both\0"
+fn mc_do_select(m, r) {
+    k = mc_which(MC_SELECT, mc_word(r))
+    q = m[M_PATH]
+    if k < 0 { return mc_need(m, "one of: all none invert box oval path like grow shrink soft layer") }
+    mc_step(m, "Selection")
+    if k < 2 { mc_sel_set(m, 0) mc_done(m) return 1 }
+    old = mc_d(m, D_SEL)
+    if k == 2 {
+        if old == 0 { mc_cancel(m) return mc_no(m, "nothing is selected, or all of it: that is the same here") }
+        n = mc_copied_piece(m, old)
+        if n == 0 { mc_cancel(m) return 0 }
+        mc_turned_round(m, n)
+        return mc_sel_alone(m, n)
+    }
+    if k >= 7 and k < 10 { return mc_ended(m, mc_sel_changed(m, k, mc_num(r, 16, 0), old)) }
+    n = 0
+    mc_path_new(q)
+    if k == 3 or k == 4 {
+        x = mc_num(r, 256, 0) y = mc_num(r, 256, 0)
+        w = mc_num(r, 256, 0) h = mc_num(r, 256, 0)
+        if w < 1 or h < 1 { mc_cancel(m) return mc_need(m, "x y width height") }
+        if k == 3 { mc_path_box(q, x, y, w | h << 24) } else { mc_path_oval(q, x, y, w | h << 32) }
+        n = mc_path_cover(m)
+    }
+    if k == 5 { ok = mc_path_read(q, mc_word(r)) if not ok { mc_cancel(m) return mc_no(m, "this path cannot be read") } n = mc_path_cover(m) }
+    if k == 6 { x = mc_num(r, 1, -1) y = mc_num(r, 1, -1) near = mc_num(r, 1, -1) if near >= 0 { m[M_TOOL][T_NEAR] = mc_within(near, 0, 255) } n = mc_like(m, x, y, 1) }
+    if k == 10 { n = mc_layer_cover(m) }
+    if n == 0 { mc_cancel(m) return 0 }
+    h = mc_which(MC_HOWS, mc_word(r))
+    keep_ = m[M_TOOL][T_SELECT]
+    if h >= 0 { m[M_TOOL][T_SELECT] = h }
+    ok = mc_sel_put(m, n)
+    m[M_TOOL][T_SELECT] = keep_
+    return ok
+}
+fn mc_sel_alone(m, n) { k = m[M_TOOL][T_SELECT] m[M_TOOL][T_SELECT] = 0 ok = mc_sel_put(m, n) m[M_TOOL][T_SELECT] = k return ok }
+fn mc_sel_changed(m, k, by, old) {
+    if old == 0 { return mc_no(m, "nothing is selected") }
+    if by < 1 { return mc_need(m, "how many points") }
+    n = mc_copied_piece(m, old)
+    if n == 0 { return 0 }
+    if k == 9 {
+        p = mc_room(m, mc_width(m) * mc_height(m) * 4)
+        if p == 0 { return 0 }
+        host(5, "mc_ink", mc_piece(m[M_S], p), mc_piece(m[M_S], n), 0xff000000)
+        q = mc_blurred(m, p, mc_width(m) | mc_height(m) << 32, by)
+        if q == 0 { return 0 }
+        host(5, "mc_alpha", mc_piece(m[M_S], n), mc_piece(m[M_S], q))
+        mc_give(m[M_S], p) mc_give(m[M_S], q)
+    } else {
+        if k == 8 { mc_turned_round(m, n) }
+        if not mc_grown(m, n, by) { return 0 }
+        if k == 8 { mc_turned_round(m, n) }
+    }
+    if count(mc_piece(m[M_S], n), 0) == mc_width(m) * mc_height(m) { return mc_no(m, "nothing would be left of the selection") }
+    mc_sel_set(m, n)
+    return 1
+}
+# What is there on the layer, as a selection
+fn mc_layer_cover(m) {
+    k = mc_cover_new(m)
+    if k == 0 { return 0 }
+    i = mc_now(m)
+    if mc_l(m, i, L_KIND) == K_ADJUST { return mc_no(m, "an adjustment has no points") }
+    w = mc_width(m)
+    o = mc_l(m, i, L_STRONG)
+    mc_l_set(m, i, L_STRONG, 255)
+    for y in 0 .. mc_height(m) { t = mc_layer_row(m, i, w * 4, y << 32) if kind(t) == 2 { host(5, "mc_alpha", mc_piece(m[M_S], k)[y * w : y * w + w], t) } }
+    mc_l_set(m, i, L_STRONG, o)
+    return k
+}
+
+# ---- What the hand holds
+data MC_SETS = "hard\0opacity\0flow\0space\0round\0angle\0square\0smooth\0near\0soft\0all\0select\0font\0ends\0build\0way\0"
+data MC_DRAW = "\0fill\0edge\0both\0"
+fn mc_do_tools(m, r, k) {
+    t = m[M_TOOL]
+    if k == V_COLOUR or k == V_GROUND {
+        c = mc_next_colour(r, -1)
+        if c < 0 { return mc_need(m, "a colour, like #d7263d or red") }
+        t[T_COLOUR + k - V_COLOUR] = c | 0xff000000
+        return 1
+    }
+    if k == V_PEN {
+        t[T_PEN] = mc_within(mc_num(r, 16, t[T_PEN]), 1, 32000)
+        t[T_EDGE] = mc_next_colour(r, t[T_EDGE]) | 0xff000000
+        return 1
+    }
+    if k == V_DRAW { h = mc_which(MC_DRAW, mc_word(r)) if h < 1 { return mc_need(m, "fill, edge or both") } t[T_FILL] = h return 1 }
+    if k == V_BRUSH {
+        t[T_SIZE] = mc_within(mc_num(r, 16, t[T_SIZE]), 8, 32000)
+        t[T_HARD] = mc_within(mc_num(r, 1, t[T_HARD]), 0, 100)
+        v = mc_num(r, 255, -1)
+        if v >= 0 { t[T_STRONG] = mc_within(mc_over_(v, 100), 0, 255) }
+        t[T_FLOW] = mc_within(mc_num(r, 1, t[T_FLOW]), 1, 100)
+        return 1
+    }
+    loop {
+        w = mc_word(r)
+        if len(w) == 0 { return 1 }
+        i = mc_which(MC_SETS, w)
+        if i < 0 { return mc_need(m, "one of: hard opacity flow space round angle square smooth near soft all select font ends build way") }
+        if not mc_set(m, t, i, mc_word(r)) { return 0 }
+    }
+}
+data MC_FONTS_ARE = "sans\0bold\0mono\0serif\0"
+data MC_WAYS = "normal\0multiply\0screen\0overlay\0darken\0lighten\0dodge\0burn\0hard\0soft\0difference\0exclusion\0hue\0saturation\0color\0luminosity\0plus\0"
+data MC_YES = "off\0on\0no\0yes\0round\0cut\0"
+fn mc_set(m, t, i, w) {
+    v = 0
+    if mc_is_number(w) { v = mc_worth(w, 1) } else {
+        v = mc_which(MC_YES, w) & 1
+        if i == 11 { v = mc_which(MC_HOWS, w) }
+        if i == 12 { v = mc_which(MC_FONTS_ARE, w) }
+        if i == 15 { v = mc_which(MC_WAYS, w) }
+        if v < 0 or i != 11 and i != 12 and i != 15 and mc_which(MC_YES, w) < 0 { return mc_no(m, join("`", w[0 : mc_least(len(w), 30)], "` is not known here")) }
+    }
+    if i == 0 { t[T_HARD] = mc_within(v, 0, 100) }
+    if i == 1 { t[T_STRONG] = mc_within(mc_over_(v * 255, 100), 0, 255) }
+    if i == 2 { t[T_FLOW] = mc_within(v, 1, 100) }
+    if i == 3 { t[T_SPACE] = mc_within(v, 1, 500) }
+    if i == 4 { t[T_ROUND] = mc_within(v, 5, 100) }
+    if i == 5 { t[T_ANGLE] = (v % 360 + 360) % 360 }
+    if i == 6 { t[T_SQUARE] = v != 0 }
+    if i == 7 { t[T_SMOOTH] = mc_within(v, 0, 100) }
+    if i == 8 { t[T_NEAR] = mc_within(v, 0, 255) }
+    if i == 9 { t[T_SOFT] = v != 0 }
+    if i == 10 { t[T_ALL] = v != 0 }
+    if i == 11 { t[T_SELECT] = mc_within(v, 0, 3) }
+    if i == 12 { t[T_FACE] = mc_within(v, 0, 3) }
+    if i == 13 { t[T_LINES] = v != 0 }
+    if i == 14 { t[T_BUILD] = v != 0 }
+    if i == 15 { t[T_WAY] = mc_within(v, 0, 16) }
+    return 1
+}

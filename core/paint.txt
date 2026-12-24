@@ -1,0 +1,385 @@
+# Strokes, fills and selections: everything that covers points more or less, and then does something to them
+use base, doc, show, tools
+
+# ---- One row of points that are covered: c has a byte for each, xy is where they are in the picture. What happens is said by `how`:
+const H_INK = 0         # the colour of the brush
+const H_RUB = 1         # what is there goes away
+const H_CLONE = 2       # points from another place: see P_FROM
+const H_EDGE = 3        # the colour of the pen
+const H_RAMP = 4        # a gradient: see P_RAMP
+# The strokes. A list in M_STROKE
+const P_TOUCHED = 0     # a piece with 2 bytes for each point of the picture: how much of this stroke is there
+const P_BASE = 1        # a piece with the points of the layer as they were before it
+const P_USED = 2        # the box in P_TOUCHED that is not empty
+const P_HOW = 3
+const P_X = 4           # where the last touch was, in 1/256 points
+const P_Y = 5
+const P_LEFT = 6        # so far it is to the next, in 1/256 points
+const P_HX = 7          # where the brush is that follows the hand
+const P_HY = 8
+const P_FROM = 9        # for H_CLONE: how far away, x and y in 32 bits each
+const P_NUMBERS = 10    # 128 bytes for mc_dab
+const P_ON = 11         # 1: there is a stroke
+const P_RAMP = 12       # 64 bytes for mc_gradient
+const P_SIZE = 13       # bytes in P_TOUCHED
+fn mc_strokes() {
+    s = list(14)
+    for i in 0 .. 14 { s[i] = 0 }
+    s[P_NUMBERS] = bytes(128)
+    s[P_RAMP] = bytes(64)
+    return s
+}
+# Can the layer that is worked on be painted? It gets as large as the picture. Its place, or -1
+fn mc_paintable(m) {
+    if mc_layers(m) == 0 { mc_no(m, "there is no layer") return -1 }
+    i = mc_now(m)
+    if mc_l(m, i, L_KIND) == K_TEXT { mc_no(m, "this layer is text. `layer points` makes points of it, and then the words cannot be changed any more") return -1 }
+    if mc_l(m, i, L_KIND) == K_ADJUST { mc_no(m, "this layer has no points: it changes what is below it") return -1 }
+    if mc_has(m, i, F_LOCKED) { mc_no(m, "this layer is locked") return -1 }
+    if not mc_has(m, i, F_SEEN) { mc_no(m, "this layer is hidden") return -1 }
+    if not mc_grow(m, i, mc_all(m)) { return -1 }
+    return i
+}
+fn mc_sel_row(m, c, xy) {
+    k = mc_d(m, D_SEL)
+    if k != 0 { a = (xy >> 32) * mc_width(m) + (xy & 0xffffffff) host(5, "mc_select", c, mc_piece(m[M_S], k)[a : a + len(c)], 3) }
+}
+# Row c of what is covered does its work on the layer that is worked on
+fn mc_use_row(m, c, xy, how) {
+    if count(c, 0) == len(c) { return 0 }
+    mc_sel_row(m, c, xy)
+    i = mc_now(m)
+    a = (((xy >> 32) - mc_l(m, i, L_Y)) * mc_l(m, i, L_W) + (xy & 0xffffffff) - mc_l(m, i, L_X)) * 4
+    n = len(c) * 4
+    d = mc_points(m, i)[a : a + n]
+    t = mc_row(m, R_LAYER, n)
+    o = m[M_TOOL]
+    if how == H_CLONE { mc_from_there(m, t, a, c) }
+    else if how == H_RAMP {
+        p = m[M_STROKE][P_RAMP]
+        q = mc_row(m, R_LIST, 64)
+        paste(q, 0, p)
+        set8(q, 8, get8(p, 8) + get8(p, 16) * (xy & 0xffffffff) + get8(p, 48) * (xy >> 32))
+        set8(q, 24, get8(p, 24) + get8(p, 32) * (xy & 0xffffffff) + get8(p, 56) * (xy >> 32))
+        set8(q, 48, xy & 0xffffffff)
+        host(5, "mc_gradient", t, o[T_STOPS], q)
+        host(5, "mc_fade", t, c, o[T_STRONG])
+    } else {
+        k = o[T_COLOUR]
+        if how == H_EDGE { k = o[T_EDGE] }
+        host(5, "mc_ink", t, c, k & 0xffffff | o[T_STRONG] << 24)
+    }
+    if how == H_RUB { if not mc_has(m, i, F_FIRM) { host(5, "mc_out", d, t) } return 1 }
+    if mc_has(m, i, F_FIRM) { mc_onto(m, d, t, o[T_WAY]) } else { mc_meets(d, t, o[T_WAY]) }
+    return 1
+}
+# Points of the layer as it was, from somewhere else, as much as c covers
+fn mc_from_there(m, t, a, c) {
+    s = m[M_STROKE]
+    i = mc_now(m)
+    w = mc_l(m, i, L_W)
+    b = mc_piece(m[M_S], s[P_BASE])
+    x = a / 4 % w + sar(s[P_FROM] << 32, 32)
+    y = a / 4 / w + sar(s[P_FROM], 32)
+    mc_empty(t)
+    if y >= 0 and y < mc_l(m, i, L_H) {
+        k = mc_most(x, 0)
+        e = mc_least(x + len(c), w)
+        if k < e { paste(t, (k - x) * 4, b[(y * w + k) * 4 : (y * w + e) * 4]) }
+    }
+    host(5, "mc_fade", t, c, m[M_TOOL][T_STRONG])
+}
+
+# ---- A stroke
+fn mc_stroke_begin(m, x, y, how) {
+    s = m[M_STROKE]
+    names = "Brush\0Eraser\0Clone\0"
+    mc_step(m, mc_nth(names, how))
+    i = mc_paintable(m)
+    if i < 0 { mc_cancel(m) return 0 }
+    n = mc_width(m) * mc_height(m) * 2
+    if s[P_TOUCHED] == 0 or s[P_SIZE] != n {
+        s[P_TOUCHED] = mc_own(m, s[P_TOUCHED], n)
+        if s[P_TOUCHED] == 0 { mc_cancel(m) return 0 }
+        s[P_SIZE] = n
+    } else { mc_untouch(m) }
+    p = mc_points(m, i)
+    if s[P_BASE] != 0 { if len(mc_piece(m[M_S], s[P_BASE])) != len(p) { s[P_BASE] = mc_own(m, s[P_BASE], len(p)) } } else { s[P_BASE] = mc_own(m, 0, len(p)) }
+    if s[P_BASE] == 0 { mc_cancel(m) return 0 }
+    # the store may have moved nothing, but the piece of the layer can be another one now
+    paste(mc_piece(m[M_S], s[P_BASE]), 0, mc_points(m, i))
+    s[P_USED] = 0
+    s[P_HOW] = how
+    s[P_X] = x s[P_Y] = y s[P_HX] = x s[P_HY] = y
+    s[P_LEFT] = 0
+    s[P_ON] = 1
+    mc_stroke_shown(m, mc_touch(m, x, y))
+    s[P_LEFT] = mc_apart(m)
+    return 1
+}
+fn mc_nth(l, i) { a = 0 while i > 0 { a = find(l, 0, a) + 1 i -= 1 } return l[a : find(l, 0, a)] }
+# What is left of the last stroke in P_TOUCHED goes away
+fn mc_untouch(m) {
+    s = m[M_STROKE]
+    b = s[P_USED]
+    if b == 0 { return 0 }
+    p = mc_piece(m[M_S], s[P_TOUCHED])
+    w = mc_width(m)
+    if mc_h(b) * 2 > mc_height(m) { mc_empty(p) } else { for y in mc_y(b) .. mc_y(b) + mc_h(b) { mc_empty(p[(y * w + mc_x(b)) * 2 : (y * w + mc_x(b) + mc_w(b)) * 2]) } }
+    s[P_USED] = 0
+}
+# How far apart touches are. Soft ones lie closer together, or their middles would be seen
+fn mc_apart(m) {
+    t = m[M_TOOL]
+    s = t[T_SIZE] * 16 * t[T_SPACE] / 100 * mc_within(t[T_ROUND], 20, 100) / 100
+    if t[T_HARD] < 90 { s = s * (30 + t[T_HARD]) / 120 }
+    if t[T_SQUARE] { return 128 }
+    return mc_most(s, 256 - 128 * (t[T_SIZE] < 40))
+}
+# The brush at x, y in 1/256 points. The box that it touches
+fn mc_touch(m, x, y) {
+    s = m[M_STROKE]
+    t = m[M_TOOL]
+    p = s[P_NUMBERS]
+    r = mc_most(t[T_SIZE] * 8, 128)
+    if t[T_SQUARE] {
+        # whole points: a brush with an even width sits between them
+        n = mc_most(t[T_SIZE] / 16, 1)
+        x = (x - (n & 1 ^ 1) * -128 >> 8 << 8) + 128 * (n & 1)
+        y = (y - (n & 1 ^ 1) * -128 >> 8 << 8) + 128 * (n & 1)
+        r = n * 128
+    }
+    reach = (r >> 8) + 2
+    b = mc_common(mc_box(sar(x, 8) - reach, sar(y, 8) - reach, 2 * reach + 1, 2 * reach + 1), mc_all(m))
+    if b == 0 { return 0 }
+    set8(p, 0, mc_width(m))
+    set8(p, 8, mc_y(b) * mc_width(m) + mc_x(b))
+    set8(p, 16, mc_w(b))
+    set8(p, 24, mc_h(b))
+    set8(p, 32, (mc_x(b) * 256 + 128 - x) * 256)
+    set8(p, 40, (mc_y(b) * 256 + 128 - y) * 256)
+    # turned back, and stretched where the brush is flat
+    a = t[T_ANGLE] * 65536 / 360
+    f = 6553600 / mc_within(t[T_ROUND], 5, 100)
+    set8(p, 48, mc_cos(a))
+    set8(p, 56, mc_sin(a))
+    set8(p, 64, 0 - mc_sin(a) * f / 65536)
+    set8(p, 72, mc_cos(a) * f / 65536)
+    set8(p, 80, r * 256)
+    set8(p, 88, mc_most((100 - t[T_HARD]) * r * 256 / 100, 65536))
+    set8(p, 96, mc_most(t[T_FLOW], 1) * 65535 / 100)
+    set8(p, 104, t[T_BUILD])
+    set8(p, 112, t[T_SQUARE])
+    host(5, "mc_dab", mc_piece(m[M_S], s[P_TOUCHED]), p)
+    s[P_USED] = mc_around(s[P_USED], b)
+    return b
+}
+# Box b of the layer is what it was before the stroke, with all of the stroke on it
+fn mc_stroke_shown(m, b) {
+    if b == 0 { return 0 }
+    s = m[M_STROKE]
+    i = mc_now(m)
+    if not mc_keep(m, i, b) { return 0 }
+    w = mc_l(m, i, L_W)
+    d = mc_points(m, i)
+    o = mc_piece(m[M_S], s[P_BASE])
+    k = mc_piece(m[M_S], s[P_TOUCHED])
+    n = mc_w(b)
+    c = mc_row(m, R_COVER2, n)
+    for y in mc_y(b) .. mc_y(b) + mc_h(b) {
+        a = ((y - mc_l(m, i, L_Y)) * w + mc_x(b) - mc_l(m, i, L_X)) * 4
+        paste(d, a, o[a : a + n * 4])
+        e = (y * mc_width(m) + mc_x(b)) * 2
+        host(5, "mc_cover", c, k[e : e + n * 2])
+        mc_use_row(m, c, mc_x(b) | y << 32, s[P_HOW])
+    }
+    mc_dirty(m, b)
+    return 1
+}
+# The hand goes on to x, y. The brush follows, sooner or later
+fn mc_stroke_to(m, x, y) {
+    s = m[M_STROKE]
+    if not s[P_ON] { return 0 }
+    k = m[M_TOOL][T_SMOOTH]
+    if k > 0 {
+        x = s[P_HX] + (x - s[P_HX]) * (105 - k) / 105
+        y = s[P_HY] + (y - s[P_HY]) * (105 - k) / 105
+        s[P_HX] = x
+        s[P_HY] = y
+    }
+    return mc_stroke_line(m, x, y)
+}
+fn mc_stroke_line(m, x, y) {
+    s = m[M_STROKE]
+    dx = x - s[P_X]
+    dy = y - s[P_Y]
+    far = mc_root(dx * dx + dy * dy)
+    if far == 0 { return 1 }
+    at = s[P_LEFT]
+    step = mc_apart(m)
+    b = 0
+    while at <= far {
+        b = mc_around(b, mc_touch(m, s[P_X] + dx * at / far, s[P_Y] + dy * at / far))
+        at += step
+    }
+    s[P_LEFT] = at - far
+    s[P_X] = x
+    s[P_Y] = y
+    return mc_stroke_shown(m, b)
+}
+fn mc_stroke_end(m) {
+    s = m[M_STROKE]
+    if not s[P_ON] { return 0 }
+    # what smoothing held back is caught up with
+    s[P_ON] = 0
+    mc_done(m)
+    return 1
+}
+
+# ---- What is covered, for the whole picture: a piece with a byte for each point
+fn mc_cover_new(m) { return mc_room(m, mc_width(m) * mc_height(m)) }
+# Everything that is selected gets the colour, or goes away
+fn mc_fill_all(m, how) {
+    names = "Fill\0Clear\0Clone\0Edge\0Gradient\0"
+    mc_step(m, mc_nth(names, how))
+    i = mc_paintable(m)
+    if i < 0 { mc_cancel(m) return 0 }
+    return mc_cover_used(m, 0, how)
+}
+# What piece k covers is used. 0: all of the picture. The step ends
+fn mc_cover_used(m, k, how) {
+    i = mc_now(m)
+    b = mc_all(m)
+    if k != 0 { b = mc_cover_box(m, k) } else if mc_d(m, D_SEL) != 0 { b = mc_cover_box(m, mc_d(m, D_SEL)) }
+    if b == 0 { mc_cancel(m) return mc_no(m, "nothing is covered by this") }
+    if not mc_keep(m, i, b) { mc_cancel(m) return 0 }
+    n = mc_w(b)
+    c = mc_row(m, R_COVER2, n)
+    for y in mc_y(b) .. mc_y(b) + mc_h(b) {
+        a = y * mc_width(m) + mc_x(b)
+        if k != 0 { paste(c, 0, mc_piece(m[M_S], k)[a : a + n]) } else { mc_full(c) }
+        mc_use_row(m, c, mc_x(b) | y << 32, how)
+    }
+    mc_dirty(m, b)
+    mc_done(m)
+    return 1
+}
+fn mc_full(c) { n = len(c) k = mc_least(n, 64) for i in 0 .. k { c[i] = 255 } while k < n { i = mc_least(k, n - k) paste(c, k, c[0 : i]) k += i } }
+# The smallest box around everything that is not 0
+fn mc_cover_box(m, k) {
+    p = mc_piece(m[M_S], k)
+    w = mc_width(m)
+    x0 = w
+    x1 = 0
+    y0 = -1
+    y1 = 0
+    for y in 0 .. mc_height(m) {
+        r = p[y * w : y * w + w]
+        if count(r, 0) == w { continue }
+        if y0 < 0 { y0 = y }
+        y1 = y + 1
+        x = 0
+        while x < x0 { if r[x] != 0 { break } x += 1 }
+        x0 = mc_least(x0, x)
+        x = w
+        while x > x1 { if r[x - 1] != 0 { break } x -= 1 }
+        x1 = mc_most(x1, x)
+    }
+    if y0 < 0 { return 0 }
+    return mc_box(x0, y0, x1 - x0, y1 - y0)
+}
+
+# ---- Points that are alike. In a piece: how much each belongs to it
+fn mc_like(m, x, y, near) {
+    if x < 0 or y < 0 or x >= mc_width(m) or y >= mc_height(m) { return mc_no(m, "this place is outside of the picture") }
+    k = mc_cover_new(m)
+    if k == 0 { return 0 }
+    w = mc_width(m)
+    o = m[M_TOOL]
+    colour = mc_colour_at(m, x, y)
+    p = mc_piece(m[M_S], k)
+    how = colour | o[T_NEAR] << 32 | o[T_SOFT] << 40
+    for i in 0 .. mc_height(m) { host(5, "mc_alike", p[i * w : i * w + w], mc_looked_at(m, i, 0), how) }
+    if near { return mc_near_to(m, k, y * w + x) }
+    return k
+}
+# Row y of what the bucket and the wand look at
+fn mc_looked_at(m, y, unused) {
+    w = mc_width(m)
+    if m[M_TOOL][T_ALL] { return mc_shown(m)[y * w * 4 : (y * w + w) * 4] }
+    t = mc_row(m, R_OLD, w * 4)
+    mc_empty(t)
+    i = mc_now(m)
+    r = nil
+    if mc_l(m, i, L_KIND) != K_ADJUST { k = mc_l(m, i, L_STRONG) mc_l_set(m, i, L_STRONG, 255) r = mc_layer_row(m, i, w * 4, y << 32) mc_l_set(m, i, L_STRONG, k) }
+    if kind(r) == 2 { paste(t, 0, r) }
+    return t
+}
+fn mc_colour_at(m, x, y) { if x < 0 or y < 0 or x >= mc_width(m) or y >= mc_height(m) { return 0 } return get4(mc_looked_at(m, y, 0), x * 4) }
+# Only what hangs together with place `at`. Row by row: a run of points, then those above and below that touch it
+fn mc_near_to(m, k, at) {
+    w = mc_width(m)
+    n = w * mc_height(m)
+    o = mc_cover_new(m)
+    s = mc_room(m, n * 4 + 64)
+    if o == 0 or s == 0 { return 0 }
+    c = mc_piece(m[M_S], k)
+    d = mc_piece(m[M_S], o)
+    q = mc_piece(m[M_S], s)
+    set4(q, 0, at)
+    top = 1
+    while top > 0 {
+        top -= 1
+        at = get4(q, top * 4)
+        if d[at] != 0 or c[at] == 0 { continue }
+        row = at / w * w
+        a = at
+        while a > row { if c[a - 1] == 0 { break } a -= 1 }
+        e = at + 1
+        while e < row + w { if c[e] == 0 { break } e += 1 }
+        paste(d, a, c[a : e])
+        if row > 0 { top = mc_runs(c, d, q, a - w | e - a << 28 | top << 42) }
+        if row + w < n { top = mc_runs(c, d, q, a + w | e - a << 28 | top << 42) }
+    }
+    mc_give(m[M_S], s)
+    return o
+}
+# The runs beside one that was found, each by its first point. w: where, how long, how many places are waiting
+fn mc_runs(c, d, q, w) {
+    a = w & 0xfffffff
+    e = a + (w >> 28 & 0x3fff)
+    if w >> 28 & 0x3fff == 0 { e = a + 16384 }
+    top = w >> 42
+    was = 0
+    while a < e {
+        k = c[a] != 0 and d[a] == 0
+        if k and not was and top * 4 + 4 <= len(q) { set4(q, top * 4, a) top += 1 }
+        was = k
+        a += 1
+    }
+    return top
+}
+
+# ---- Selections. Piece k is put together with what is selected, as T_SELECT says, and the step is over
+fn mc_sel_put(m, k) {
+    how = m[M_TOOL][T_SELECT]
+    old = mc_d(m, D_SEL)
+    n = mc_width(m) * mc_height(m)
+    if how != 0 {
+        p = mc_piece(m[M_S], k)
+        if old == 0 { if how == 2 { mc_turned_round(m, k) } if how == 1 { mc_sel_set(m, 0) mc_done(m) return 1 } }
+        else {
+            q = mc_piece(m[M_S], old)
+            if how == 1 { host(5, "mc_select", p, q, 0) }
+            if how == 3 { host(5, "mc_select", p, q, 2) }
+            if how == 2 { mc_turned_round(m, k) host(5, "mc_select", p, q, 2) }
+        }
+    }
+    if count(mc_piece(m[M_S], k), 0) == n { mc_sel_set(m, 0) mc_done(m) m[M_SAYS] = "nothing is selected any more" return 1 }
+    mc_sel_set(m, k)
+    mc_done(m)
+    return 1
+}
+fn mc_sel_set(m, k) { set8(m[M_D], D_SEL, k) }
+# What was selected is not, and the other way round
+fn mc_turned_round(m, k) { p = mc_piece(m[M_S], k) w = mc_width(m) c = mc_row(m, R_COVER, w) for y in 0 .. mc_height(m) { r = p[y * w : y * w + w] paste(c, 0, r) host(5, "mc_select", r, c, 5) } }

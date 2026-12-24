@@ -1,0 +1,337 @@
+# Outlines: lines and curves that enclose something. One way to fill them serves shapes, letters, selections with a rope, and the signs on the buttons.
+use base, doc, show, tools, paint
+# In M_PATH
+const Q_POINTS = 0      # 8 bytes for each: x and y in 1/256 points, 32 bits each with a sign
+const Q_N = 1
+const Q_ENDS = 2        # where each line ends: the number behind its last point, 4 bytes
+const Q_LINES = 3
+const Q_AREA = 4        # a piece with 4 bytes for each point of the box
+const Q_ROW = 5         # numbers in one of its rows
+const Q_BOX = 6         # the box that is filled
+const Q_RULE = 7        # 0 everything inside, 1 every second
+const Q_X = 8           # where the pen is while an outline is drawn
+const Q_Y = 9
+const Q_SIZE = 10       # of Q_AREA in bytes
+const Q_MOVE = 11       # points are turned, stretched and moved on the way: six numbers, times 65536, the last two in 1/256 points
+const POINTS_MOST = 65536
+const LINES_MOST = 8192
+fn mc_paths() {
+    q = list(12)
+    q[Q_POINTS] = bytes(POINTS_MOST * 8)
+    q[Q_ENDS] = bytes(LINES_MOST * 4)
+    q[Q_AREA] = 0
+    q[Q_SIZE] = 0
+    q[Q_MOVE] = bytes(48)
+    mc_path_new(q)
+    return q
+}
+fn mc_path_new(q) {
+    q[Q_N] = 0
+    q[Q_LINES] = 0
+    q[Q_RULE] = 0
+    q[Q_X] = 0
+    q[Q_Y] = 0
+    mc_path_move(q, 65536, 0, 0)
+}
+# How points are changed on the way: a and b, times 65536 (cosine and sine for a turn), and x | y << 32 in 1/256 points
+fn mc_path_move(q, a, b, xy) {
+    v = q[Q_MOVE]
+    set8(v, 0, a) set8(v, 8, 0 - b) set8(v, 16, b) set8(v, 24, a)
+    set8(v, 32, sar(xy << 32, 32))
+    set8(v, 40, sar(xy, 32))
+}
+fn mc_p32(a, i) { v = get4(a, i) return v - (v >> 31 << 32) }
+fn mc_point(q, x, y) {
+    n = q[Q_N]
+    if n >= POINTS_MOST { return 0 }
+    v = q[Q_MOVE]
+    a = sar(x * get8(v, 0) + y * get8(v, 8) + 32768, 16) + get8(v, 32)
+    b = sar(x * get8(v, 16) + y * get8(v, 24) + 32768, 16) + get8(v, 40)
+    p = q[Q_POINTS]
+    set4(p, n * 8, mc_within(a, -0x3000000, 0x3000000) & 0xffffffff)
+    set4(p, n * 8 + 4, mc_within(b, -0x3000000, 0x3000000) & 0xffffffff)
+    q[Q_N] = n + 1
+    q[Q_X] = x
+    q[Q_Y] = y
+}
+# The line that was drawn is over. It closes by itself
+fn mc_path_close(q) {
+    n = q[Q_LINES]
+    from = 0
+    if n > 0 { from = get4(q[Q_ENDS], n * 4 - 4) }
+    if q[Q_N] - from < 2 { q[Q_N] = from return 0 }
+    if n >= LINES_MOST { return 0 }
+    set4(q[Q_ENDS], n * 4, q[Q_N])
+    q[Q_LINES] = n + 1
+}
+fn mc_path_to(q, x, y) { mc_point(q, x, y) }
+# A curve from where the pen is, over b, to c: x | y << 32 each. As short lines, no farther from it than an eighth of a point
+fn mc_path_bend(q, b, c) {
+    x0 = q[Q_X] y0 = q[Q_Y]
+    x1 = sar(b << 32, 32) y1 = sar(b, 32)
+    x2 = sar(c << 32, 32) y2 = sar(c, 32)
+    d = (mc_far(x0 - 2 * x1 + x2) + mc_far(y0 - 2 * y1 + y2)) * mc_scale(q) >> 16
+    n = 1
+    while n * n * 100 < d and n < 200 { n += 1 }
+    for i in 1 .. n + 1 {
+        j = n - i
+        mc_point(q, mc_over_(x0 * j * j + 2 * x1 * i * j + x2 * i * i, n * n), mc_over_(y0 * j * j + 2 * y1 * i * j + y2 * i * i, n * n))
+    }
+}
+fn mc_scale(q) { v = q[Q_MOVE] return mc_root(get8(v, 0) * get8(v, 0) + get8(v, 16) * get8(v, 16)) }
+# The same with two points beside the line
+fn mc_path_curve(q, a, b, c) {
+    p = bytes(64)
+    set8(p, 0, q[Q_X]) set8(p, 8, q[Q_Y])
+    set8(p, 16, sar(a << 32, 32)) set8(p, 24, sar(a, 32))
+    set8(p, 32, sar(b << 32, 32)) set8(p, 40, sar(b, 32))
+    set8(p, 48, sar(c << 32, 32)) set8(p, 56, sar(c, 32))
+    d = (mc_bent(p, 0) + mc_bent(p, 8)) * mc_scale(q) >> 16
+    n = 1
+    while n * n * 60 < d and n < 300 { n += 1 }
+    for i in 1 .. n + 1 { mc_point(q, mc_along(p, i, n), mc_along(p[8 : 64], i, n)) }
+}
+fn mc_bent(p, i) { return mc_most(mc_far(get8(p, i) - 2 * get8(p, i + 16) + get8(p, i + 32)), mc_far(get8(p, i + 16) - 2 * get8(p, i + 32) + get8(p, i + 48))) }
+fn mc_along(p, i, n) { j = n - i return mc_over_(get8(p, 0) * j * j * j + 3 * get8(p, 16) * i * j * j + 3 * get8(p, 32) * i * i * j + get8(p, 48) * i * i * i, n * n * n) }
+
+# ---- Shapes. x, y, w and h in 1/256 points
+# Part of a ring around the middle c (x | y << 32) with radius rx, ry (rx | ry << 32), from angle a to b in 1/65536 turns
+fn mc_path_arc(q, c, r, ab) {
+    a = sar(ab << 32, 32)
+    b = sar(ab, 32)
+    x = sar(c << 32, 32) y = sar(c, 32)
+    rx = r & 0xffffffff ry = r >> 32
+    big = mc_most(rx, ry) * mc_scale(q) >> 16
+    # so many lines that none is farther from the ring than a sixteenth of a point
+    n = mc_within(mc_root(big / 3) + 4, 8, 512) * mc_far(b - a) / 65536 + 1
+    for i in 0 .. n + 1 { t = a + (b - a) * i / n mc_point(q, x + mc_over_(rx * mc_cos(t), 65536), y + mc_over_(ry * mc_sin(t), 65536)) }
+}
+fn mc_path_oval(q, x, y, wh) {
+    w = wh & 0xffffffff h = wh >> 32
+    mc_path_arc(q, x + w / 2 & 0xffffffff | y + h / 2 << 32, w / 2 | h / 2 << 32, 0 | 65536 << 32)
+    mc_path_close(q)
+}
+# r: how round the corners are
+fn mc_path_box(q, x, y, whr) {
+    w = whr & 0xffffff h = whr >> 24 & 0xffffff r = mc_least(whr >> 48 << 4, mc_least(w, h) / 2)
+    if r < 16 {
+        mc_point(q, x, y) mc_point(q, x + w, y) mc_point(q, x + w, y + h) mc_point(q, x, y + h)
+        return mc_path_close(q)
+    }
+    k = r | r << 32
+    mc_path_arc(q, x + w - r & 0xffffffff | y + h - r << 32, k, 0 | 16384 << 32)
+    mc_path_arc(q, x + r & 0xffffffff | y + h - r << 32, k, 16384 | 32768 << 32)
+    mc_path_arc(q, x + r & 0xffffffff | y + r << 32, k, 32768 | 49152 << 32)
+    mc_path_arc(q, x + w - r & 0xffffffff | y + r << 32, k, 49152 | 65536 << 32)
+    return mc_path_close(q)
+}
+# With n corners, or a star if inner is not 100: how far its inner corners are out, in hundredths. The first corner points up. xy, r in 1/256 points
+fn mc_path_corners(q, xy, r, how) {
+    n = mc_within(how & 0xffff, 3, 200)
+    inner = how >> 16
+    x = sar(xy << 32, 32) y = sar(xy, 32)
+    k = n * (1 + (inner != 100))
+    for i in 0 .. k {
+        e = r
+        if inner != 100 and i & 1 { e = r * inner / 100 }
+        t = i * 65536 / k - 16384
+        mc_point(q, x + mc_over_(e * mc_cos(t), 65536), y + mc_over_(e * mc_sin(t), 65536))
+    }
+    mc_path_close(q)
+}
+
+# ---- An edge: the lines of the path become shapes of their own, w wide, in 1/256 points. open: they do not close by themselves
+fn mc_path_edge(q, w, open_, cut) {
+    n = q[Q_N]
+    lines = q[Q_LINES]
+    if n == 0 { return 0 }
+    a = join(q[Q_POINTS][0 : n * 8])
+    e = join(q[Q_ENDS][0 : lines * 4])
+    v = q[Q_MOVE]
+    old = join(v)
+    mc_path_new(q)
+    from = 0
+    for l in 0 .. lines { to = get4(e, l * 4) mc_edge_line(q, a[from * 8 : to * 8], w | cut << 32, open_) from = to }
+    paste(v, 0, old)
+}
+# One line of it, a, with k points
+fn mc_edge_line(q, a, how, open_) {
+    k = len(a) / 8
+    w = how & 0xffffffff
+    cut = how >> 32
+    for i in 0 .. k - open_ { j = (i + 1) % k mc_bar(q, a[i * 8 : i * 8 + 8], a[j * 8 : j * 8 + 8], how) }
+    # round at corners and at the ends. On a curve of short lines only the gap on the outer side is filled
+    for i in 0 .. k {
+        end = open_ and (i == 0 or i == k - 1)
+        if end and (cut or w < 200) { continue }
+        if not end { if mc_wedge(q, a, i, w) { continue } }
+        if w >= 200 { mc_path_arc(q, get8(a, i * 8), w / 2 | w / 2 << 32, 0 | 65536 << 32) mc_path_close(q) }
+    }
+}
+# The gap at point i, if the line turns there by less than about 14 degrees. 0 if it turns more
+fn mc_wedge(q, a, i, w) {
+    k = len(a) / 8
+    b = (i + k - 1) % k
+    n = (i + 1) % k
+    x = mc_p32(a, i * 8)
+    y = mc_p32(a, i * 8 + 4)
+    s = mc_across(x - mc_p32(a, b * 8), y - mc_p32(a, b * 8 + 4), w)
+    t = mc_across(mc_p32(a, n * 8) - x, mc_p32(a, n * 8 + 4) - y, w)
+    if s == 0 or t == 0 { return 1 }
+    c = sar(s << 32, 32) * sar(t, 32) - sar(s, 32) * sar(t << 32, 32)
+    d = sar(s << 32, 32) * sar(t << 32, 32) + sar(s, 32) * sar(t, 32)
+    if d <= 0 or mc_far(c) * 4 > d { return 0 }
+    if c == 0 { return 1 }
+    if c < 0 { e = s s = 0 - sar(t << 32, 32) & 0xffffffff | 0 - sar(t, 32) << 32 t = 0 - sar(e << 32, 32) & 0xffffffff | 0 - sar(e, 32) << 32 }
+    mc_point(q, x, y)
+    mc_point(q, x - sar(s << 32, 32), y - sar(s, 32))
+    mc_point(q, x - sar(t << 32, 32), y - sar(t, 32))
+    mc_path_close(q)
+    return 1
+}
+# Half of the width w, across the direction dx, dy: x | y << 32
+fn mc_across(dx, dy, w) {
+    l = mc_root((dx * dx + dy * dy) * 256)
+    if l == 0 { return 0 }
+    return mc_over_(0 - dy * w * 8, l) & 0xffffffff | mc_over_(dx * w * 8, l) << 32
+}
+# A straight piece from a to b. All of them turn the same way round, so that they add up
+fn mc_bar(q, a, b, how) {
+    x = mc_p32(a, 0) y = mc_p32(a, 4)
+    dx = mc_p32(b, 0) - x
+    dy = mc_p32(b, 4) - y
+    n = mc_across(dx, dy, how & 0xffffffff)
+    if n == 0 { return 0 }
+    nx = sar(n << 32, 32)
+    ny = sar(n, 32)
+    mc_point(q, x - nx, y - ny) mc_point(q, x + dx - nx, y + dy - ny) mc_point(q, x + dx + nx, y + dy + ny) mc_point(q, x + nx, y + ny)
+    mc_path_close(q)
+}
+
+# ---- Filling. The box around all points, in whole points of the picture
+fn mc_path_box_of(q) {
+    n = q[Q_N]
+    if n < 2 { return 0 }
+    p = q[Q_POINTS]
+    x0 = mc_p32(p, 0) x1 = x0 y0 = mc_p32(p, 4) y1 = y0
+    for i in 1 .. n { x = mc_p32(p, i * 8) y = mc_p32(p, i * 8 + 4) if x < x0 { x0 = x } if x > x1 { x1 = x } if y < y0 { y0 = y } if y > y1 { y1 = y } }
+    x0 = mc_most(sar(x0, 8), -32000) y0 = mc_most(sar(y0, 8), -32000)
+    return mc_box(x0, y0, mc_least(sar(x1 + 255, 8) - x0, 32000), mc_least(sar(y1 + 255, 8) - y0, 32000))
+}
+# Prepares box b: how much more is covered from each point on. Then mc_path_row gives one row after the other
+fn mc_path_fill(m, b) {
+    q = m[M_PATH]
+    b = mc_common(b, mc_path_box_of(q))
+    q[Q_BOX] = b
+    if b == 0 { return 0 }
+    n = (mc_w(b) + 2) * mc_h(b) * 4
+    if q[Q_SIZE] < n { q[Q_AREA] = mc_own(m, q[Q_AREA], n) q[Q_SIZE] = n if q[Q_AREA] == 0 { q[Q_SIZE] = 0 q[Q_BOX] = 0 return 0 } }
+    q[Q_ROW] = mc_w(b) + 2
+    c = mc_piece(m[M_S], q[Q_AREA])[0 : n]
+    mc_empty(c)
+    from = 0
+    for l in 0 .. q[Q_LINES] { to = get4(q[Q_ENDS], l * 4) mc_sides(q[Q_POINTS], c, b, from | to << 32) from = to }
+    return b
+}
+# All sides of one line of the path: its points from which & 0xffffffff to which >> 32
+fn mc_sides(p, c, b, which) {
+    to = which >> 32
+    ox = mc_x(b) * 256
+    oy = mc_y(b) * 256
+    x = mc_p32(p, to * 8 - 8) - ox
+    y = mc_p32(p, to * 8 - 4) - oy
+    for i in which & 0xffffffff .. to {
+        u = mc_p32(p, i * 8) - ox
+        v = mc_p32(p, i * 8 + 4) - oy
+        if y != v { mc_side(c, b, x & 0xffffffff | y << 32, u & 0xffffffff | v << 32) }
+        x = u
+        y = v
+    }
+}
+# Row y of the box: how much each point is covered
+fn mc_path_row(m, y) {
+    q = m[M_PATH]
+    n = q[Q_ROW]
+    c = mc_row(m, R_COVER2, n)
+    a = (y - mc_y(q[Q_BOX])) * n * 4
+    host(5, "mc_filled", c, mc_piece(m[M_S], q[Q_AREA])[a : a + n * 4], q[Q_RULE])
+    return c[0 : n - 2]
+}
+# One line, from a to b. What lies right of it is covered, or no longer
+fn mc_side(c, box, a, b) {
+    way = 1
+    if sar(a, 32) > sar(b, 32) { t = a a = b b = t way = -1 }
+    y0 = sar(a, 32)
+    y1 = sar(b, 32)
+    x0 = sar(a << 32, 32)
+    dx = sar(b << 32, 32) - x0
+    y = mc_most(y0, 0)
+    end = mc_least(y1, mc_h(box) * 256)
+    x = x0 + dx * (y - y0) / (y1 - y0)
+    wide = mc_w(box) * 256
+    row = (mc_w(box) + 2) * 4
+    while y < end {
+        z = mc_least((y >> 8) + 1 << 8, end)
+        e = x0 + dx * (z - y0) / (y1 - y0)
+        mc_side_row(c, (y >> 8) * row, mc_within(x, 0, wide) | mc_within(e, 0, wide) << 32, (z - y) * way)
+        x = e
+        y = z
+    }
+}
+fn mc_side_row(c, i, xs, d) {
+    s = xs & 0xffffffff
+    t = xs >> 32
+    if s >> 8 == t >> 8 { mc_part_covered(c, i + (s >> 8) * 4, d, (s & 255) + (t & 255)) } else { mc_sloped(c, i, xs, d) }
+}
+# m: twice how far right the line is in its point
+fn mc_part_covered(c, i, d, m) {
+    set4(c, i, get4(c, i) + d * (512 - m) / 2 & 0xffffffff)
+    set4(c, i + 4, get4(c, i + 4) + d * 256 - d * (512 - m) / 2 & 0xffffffff)
+}
+# Through several points of one row
+fn mc_sloped(c, i, xs, d) {
+    a = xs & 0xffffffff
+    b = xs >> 32
+    if a > b { t = a a = b b = t }
+    done = 0
+    x = a
+    while x < b {
+        z = mc_least((x >> 8) + 1 << 8, b)
+        k = d * (z - a) / (b - a)
+        mc_part_covered(c, i + (x >> 8) * 4, k - done, (x & 255) + (x & 255) + z - x)
+        done = k
+        x = z
+    }
+}
+
+# ---- What is done with a path
+# It is filled on the layer that is worked on, or has an edge. The step has begun already
+fn mc_path_used(m, how) {
+    i = mc_now(m)
+    b = mc_path_fill(m, mc_all(m))
+    if b == 0 { return 1 }
+    if not mc_keep(m, i, b) { return 0 }
+    for y in mc_y(b) .. mc_y(b) + mc_h(b) { mc_use_row(m, mc_path_row(m, y), mc_x(b) | y << 32, how) }
+    mc_dirty(m, b)
+    return 1
+}
+# It becomes a piece with a byte for each point of the picture
+fn mc_path_cover(m) {
+    k = mc_cover_new(m)
+    if k == 0 { return 0 }
+    b = mc_path_fill(m, mc_all(m))
+    if b == 0 { return k }
+    p = mc_piece(m[M_S], k)
+    for y in mc_y(b) .. mc_y(b) + mc_h(b) { paste(p, y * mc_width(m) + mc_x(b), mc_path_row(m, y)) }
+    return k
+}
+# With the colours of the tools: filled, an edge, or both. open: a line that does not close is only an edge
+fn mc_path_drawn(m, open_) {
+    q = m[M_PATH]
+    t = m[M_TOOL]
+    how = t[T_FILL]
+    if open_ { how = 2 }
+    if how & 1 { if not mc_path_used(m, H_INK) { return 0 } }
+    if how & 2 { mc_path_edge(q, mc_most(t[T_PEN], 1) * 16, open_, t[T_LINES]) if not mc_path_used(m, H_EDGE) { return 0 } }
+    return 1
+}

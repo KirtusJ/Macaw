@@ -1,0 +1,172 @@
+# What everything else stands on: boxes, a little arithmetic, and the store. Names begin with mc_, constants with a letter for what they belong to.
+
+# ---- A box in one number: x and y from -32768 to 32767, width and height below 32768. 0 is no box
+fn mc_box(x, y, w, h) { if w < 1 or h < 1 { return 0 } return (x & 0xffff) | (y & 0xffff) << 16 | w << 32 | h << 48 }
+fn mc_x(b) { return sar(b << 48, 48) }
+fn mc_y(b) { return sar(b << 32, 48) }
+fn mc_w(b) { return b >> 32 & 0xffff }
+fn mc_h(b) { return b >> 48 }
+fn mc_most(a, b) { if a > b { return a } return b }
+fn mc_least(a, b) { if a < b { return a } return b }
+fn mc_within(v, a, b) { if v < a { return a } if v > b { return b } return v }
+fn mc_far(v) { if v < 0 { return 0 - v } return v }
+fn mc_common(a, b) {
+    if a == 0 or b == 0 { return 0 }
+    x = mc_most(mc_x(a), mc_x(b))
+    y = mc_most(mc_y(a), mc_y(b))
+    return mc_box(x, y, mc_least(mc_x(a) + mc_w(a), mc_x(b) + mc_w(b)) - x, mc_least(mc_y(a) + mc_h(a), mc_y(b) + mc_h(b)) - y)
+}
+# The smallest box around both
+fn mc_around(a, b) {
+    if a == 0 { return b }
+    if b == 0 { return a }
+    x = mc_least(mc_x(a), mc_x(b))
+    y = mc_least(mc_y(a), mc_y(b))
+    return mc_box(x, y, mc_most(mc_x(a) + mc_w(a), mc_x(b) + mc_w(b)) - x, mc_most(mc_y(a) + mc_h(a), mc_y(b) + mc_h(b)) - y)
+}
+fn mc_shifted(b, x, y) { if b == 0 { return 0 } return mc_box(mc_x(b) + x, mc_y(b) + y, mc_w(b), mc_h(b)) }
+fn mc_wider(b, n) { if b == 0 { return 0 } return mc_box(mc_x(b) - n, mc_y(b) - n, mc_w(b) + 2 * n, mc_h(b) + 2 * n) }
+# a / b to the nearest, b above 0
+fn mc_over_(a, b) { if a < 0 { return 0 - (b / 2 - a) / b } return (a + b / 2) / b }
+fn mc_root(n) {
+    if n < 2 { return mc_most(n, 0) }
+    x = 1
+    k = n
+    while k > 0 { k = k >> 2 x = x << 1 }
+    loop { y = (x + n / x) >> 1 if y >= x { return x } x = y }
+}
+# The sine of a, in 1/65536 of a full turn, times 65536. From the first terms of its row, in numbers of 30 bits
+fn mc_sin(a) {
+    a = a & 0xffff
+    way = 1
+    if a >= 32768 { a -= 32768 way = -1 }
+    if a > 16384 { a = 32768 - a }
+    x = a * 105414357 >> 10
+    q = x * x >> 30
+    s = MC_ONE
+    s = MC_ONE - (q * s >> 30) / 72
+    s = MC_ONE - (q * s >> 30) / 42
+    s = MC_ONE - (q * s >> 30) / 20
+    s = MC_ONE - (q * s >> 30) / 6
+    return way * ((x * s >> 30) + 8192 >> 14)
+}
+const MC_ONE = 1073741824
+fn mc_cos(a) { return mc_sin(a + 16384) }
+
+# ---- The store. Memory that a program made is not given back while it runs, so there is one store for all points, and it hands out pieces.
+# A piece has a number that stays the same. What is not used any more is found by mc_sweep in doc.txt
+const S_CHUNKS = 0      # a list of large blocks
+const S_BLOCKS = 1      # 32 bytes for each piece, in the order in which they lie: block, place, size, number of the piece or 0 if it is free
+const S_COUNT = 2       # how many of these
+const S_PLACES = 3      # for each number: block | place << 8, size. 16 bytes
+const S_LEFT = 4        # so many bytes may still be made
+const S_MARKS = 5       # for the sweep
+const S_USED = 6
+const PIECES = 1024
+const CHUNK = 33554432  # 32 MiB, or as much as one piece needs
+fn mc_store(most) {
+    s = list(7)
+    s[S_CHUNKS] = list(64)
+    s[S_BLOCKS] = bytes(PIECES * 2 * 32)
+    s[S_COUNT] = 0
+    s[S_PLACES] = bytes(PIECES * 16)
+    s[S_LEFT] = most
+    s[S_MARKS] = bytes(PIECES)
+    s[S_USED] = 0
+    return s
+}
+# The bytes of piece p
+fn mc_piece(s, p) {
+    a = get8(s[S_PLACES], p * 16)
+    n = get8(s[S_PLACES], p * 16 + 8)
+    return s[S_CHUNKS][a & 255][a >> 8 : (a >> 8) + n]
+}
+# A new piece with n bytes, all 0 if clean. Its number, or 0 if there is no room
+fn mc_take(s, n, clean) {
+    size = mc_most(n, 1) + 4095 & -4096
+    i = mc_hole(s, size)
+    if i < 0 { if not mc_chunk(s, size) { return 0 } i = mc_hole(s, size) }
+    if i < 0 or s[S_COUNT] >= PIECES * 2 - 2 { return 0 }
+    p = 1
+    while p < PIECES { if get8(s[S_PLACES], p * 16 + 8) == 0 { break } p += 1 }
+    if p == PIECES { return 0 }
+    b = s[S_BLOCKS]
+    k = i * 32
+    left_ = get8(b, k + 16) - size
+    if left_ > 0 {
+        mc_open(s, i + 1)
+        set8(b, k + 32, get8(b, k))
+        set8(b, k + 40, get8(b, k + 8) + size)
+        set8(b, k + 48, left_)
+        set8(b, k + 56, 0)
+        set8(b, k + 16, size)
+    }
+    set8(b, k + 24, p)
+    set8(s[S_PLACES], p * 16, get8(b, k) | get8(b, k + 8) << 8)
+    set8(s[S_PLACES], p * 16 + 8, n)
+    s[S_USED] = s[S_USED] + size
+    if clean { mc_empty(mc_piece(s, p)) }
+    return p
+}
+fn mc_hole(s, size) {
+    b = s[S_BLOCKS]
+    for i in 0 .. s[S_COUNT] { if get8(b, i * 32 + 24) == 0 and get8(b, i * 32 + 16) >= size { return i } }
+    return -1
+}
+fn mc_chunk(s, size) {
+    if size < CHUNK { size = mc_least(CHUNK, s[S_LEFT] & -4096) }
+    l = s[S_CHUNKS]
+    i = 0
+    while i < 64 { if kind(l[i]) == 0 { break } i += 1 }
+    if i == 64 or size > s[S_LEFT] or size < 4096 { return 0 }
+    l[i] = bytes(size)
+    s[S_LEFT] = s[S_LEFT] - size
+    k = s[S_COUNT] * 32
+    b = s[S_BLOCKS]
+    set8(b, k, i)
+    set8(b, k + 8, 0)
+    set8(b, k + 16, size)
+    set8(b, k + 24, 0)
+    s[S_COUNT] = s[S_COUNT] + 1
+    return 1
+}
+# Room for one more block at place i
+fn mc_open(s, i) { b = s[S_BLOCKS] n = s[S_COUNT] paste(b, i * 32 + 32, b[i * 32 : n * 32]) s[S_COUNT] = n + 1 }
+fn mc_close(s, i) { b = s[S_BLOCKS] n = s[S_COUNT] paste(b, i * 32, b[i * 32 + 32 : n * 32]) s[S_COUNT] = n - 1 }
+fn mc_give(s, p) {
+    if p == 0 { return 0 }
+    b = s[S_BLOCKS]
+    i = 0
+    while i < s[S_COUNT] { if get8(b, i * 32 + 24) == p { break } i += 1 }
+    if i == s[S_COUNT] { return 0 }
+    s[S_USED] = s[S_USED] - get8(b, i * 32 + 16)
+    set8(b, i * 32 + 24, 0)
+    set8(s[S_PLACES], p * 16 + 8, 0)
+    # together with free ones beside it
+    if i + 1 < s[S_COUNT] { mc_joined(s, i) }
+    if i > 0 { mc_joined(s, i - 1) }
+    return 1
+}
+fn mc_joined(s, i) {
+    b = s[S_BLOCKS]
+    k = i * 32
+    if get8(b, k + 24) != 0 or get8(b, k + 56) != 0 or get8(b, k) != get8(b, k + 32) { return 0 }
+    set8(b, k + 16, get8(b, k + 16) + get8(b, k + 48))
+    mc_close(s, i + 1)
+}
+# All of b becomes 0
+fn mc_empty(b) {
+    n = len(b)
+    if n == 0 { return 0 }
+    k = mc_least(n, 64)
+    for i in 0 .. k { b[i] = 0 }
+    while k < n { i = mc_least(k, n - k) paste(b, k, b[0 : i]) k += i }
+}
+# All points of b become this colour
+fn mc_flood(b, colour) {
+    n = len(b)
+    k = mc_least(n, 64)
+    i = 0
+    while i < k { set4(b, i, colour) i += 4 }
+    while k < n { i = mc_least(k, n - k) paste(b, k, b[0 : i]) k += i }
+}

@@ -1,0 +1,134 @@
+# What an adjustment does to a row of points. As a layer it can be changed at any time; used once it changes the layer itself.
+use base, doc
+# Kinds, in L_P + 0. The other numbers are in L_P + 8 and so on
+const A_LEVELS = 0      # black, white, middle in 1/100, black and white of the result, which part: 0 all, 1 red, 2 green, 3 blue
+const A_CURVE = 1       # four places it goes through beside the ends: x | y << 8, or 0
+const A_LIGHT = 2       # brighter and more contrast, -100 to 100 each
+const A_HUE = 3         # hue in degrees, saturation and light, -100 to 100
+const A_TURN = 4        # its opposite
+const A_STEPS = 5       # so many steps for each part
+const A_BORDER = 6      # black or white: from which light on
+const A_TONE = 7        # two colours: one for black and one for white
+const A_GREY = 8
+const A_WARM = 9        # warmer -100 to 100, greener -100 to 100
+const A_KINDS = 10
+# A layer has its table at its place in M_TABLES: 1024 bytes, then the kind it was made for
+fn mc_tables(m) { for i in 0 .. mc_layers(m) { if mc_l(m, i, L_KIND) == K_ADJUST { a = D_HEAD + i * L_SIZE + L_P mc_table_for(m[M_TABLES][i * 1032 : i * 1032 + 1024], m[M_D][a : a + 64]) } } }
+# t: 768 bytes, blue, green, red, or 256 colours. p: the eight numbers
+fn mc_table_for(t, p) {
+    k = get8(p, 0)
+    if k == A_LEVELS { mc_levels(t, p) return 0 }
+    if k == A_CURVE { mc_curve(t, p) return 0 }
+    if k == A_TONE { mc_tone(t, get8(p, 8), get8(p, 16)) return 0 }
+    if k == A_GREY { mc_tone(t, 0, 0xffffff) return 0 }
+    for i in 0 .. 256 {
+        v = i
+        if k == A_TURN { v = 255 - i }
+        if k == A_LIGHT { v = mc_lighter(i, get8(p, 8), get8(p, 16)) }
+        if k == A_STEPS { n = mc_within(get8(p, 8), 2, 256) v = mc_over_(i * n / 256 * 255, n - 1) }
+        if k == A_BORDER { v = (i >= get8(p, 8)) * 0xffffff set4(t, i * 4, v) continue }
+        t[i] = v
+        t[i + 256] = v
+        t[i + 512] = v
+        if k == A_WARM { w = get8(p, 8) t[i] = mc_warmer(i, 0 - w) t[i + 512] = mc_warmer(i, w) t[i + 256] = mc_warmer(i, get8(p, 16)) }
+    }
+}
+# The middle moves most, black and white stay
+fn mc_warmer(i, w) { return mc_within(i + mc_over_(w * i * (255 - i), 25500), 0, 255) }
+fn mc_lighter(i, b, c) {
+    # contrast turns the line around the middle, light bends it
+    f = 100 + c
+    if c > 0 { f = 10000 / mc_most(100 - c, 1) }
+    v = mc_within(mc_over_((2 * i - 255) * f, 200) + 128 - (i < 128), 0, 255)
+    if c == 0 { v = i }
+    if b == 0 { return v }
+    return mc_within(v + mc_over_(b * 4 * v * (255 - v), 25500) / 2 + mc_over_(b * 32, 100) * (v > 0 or b > 0), 0, 255)
+}
+fn mc_levels(t, p) {
+    low = mc_within(get8(p, 8), 0, 254)
+    high = mc_within(get8(p, 16), low + 1, 255)
+    g = mc_within(get8(p, 24), 10, 999)
+    a = mc_within(get8(p, 32), 0, 255)
+    z = mc_within(get8(p, 40), 0, 255)
+    part = get8(p, 48)
+    for i in 0 .. 256 {
+        v = mc_within(mc_over_((i - low) * 65535, high - low), 0, 65535)
+        v = mc_power(v, 10000 / g)
+        v = a + mc_over_(v * (z - a), 65535)
+        for k in 0 .. 3 { if part == 0 or part == 3 - k { t[k * 256 + i] = v } else { t[k * 256 + i] = i } }
+    }
+}
+# x of 65535 to the power of e / 100, by its logarithm in 1/65536
+fn mc_power(x, e) {
+    if x <= 0 { return 0 }
+    if x >= 65535 or e == 100 { return mc_least(x, 65535) }
+    # the logarithm for 2 of x / 65536: bit by bit
+    n = 0
+    y = x << 14
+    while y < 1 << 30 { y = y << 1 n += 1 }
+    l = 0
+    for i in 0 .. 16 { y = y * y >> 30 l = l << 1 if y >= 1 << 31 { y = y >> 1 l += 1 } }
+    # how far below 1 it is, times e
+    l = (n << 16) - l
+    l = mc_over_(l * e, 100)
+    n = l >> 16
+    l = l & 65535
+    if n > 20 { return 0 }
+    # 2 to the power of -l, from the row of e^x
+    q = l * 45426 >> 16
+    r = 65536 - q + (q * q >> 17) - q * q / 65536 * q / 393216 + (q * q >> 16) * (q * q >> 16) / 1572864
+    return mc_within(r >> n, 0, 65535)
+}
+# A line through up to six places that never turns back: Fritsch and Carlson, in 1/4096
+fn mc_curve(t, p) {
+    x = bytes(64)
+    y = bytes(64)
+    n = 1
+    set8(y, 0, mc_within(get8(p, 40), 0, 255))
+    for i in 0 .. 4 { v = get8(p, 8 + i * 8) if v != 0 { if (v & 255) > get8(x, n * 8 - 8) and (v & 255) < 255 { set8(x, n * 8, v & 255) set8(y, n * 8, v >> 8 & 255) n += 1 } } }
+    set8(x, n * 8, 255)
+    set8(y, n * 8, 255 - mc_within(get8(p, 48), 0, 255))
+    n += 1
+    s = bytes(64)
+    for i in 0 .. n { set8(s, i * 8, mc_slope(x, y, i | n << 8)) }
+    k = 0
+    for i in 0 .. 256 {
+        while k < n - 2 { if i < get8(x, k * 8 + 8) { break } k += 1 }
+        h = get8(x, k * 8 + 8) - get8(x, k * 8)
+        u = (i - get8(x, k * 8)) * 4096 / h
+        uu = u * u >> 12
+        c = uu * (3 * 4096 - 2 * u) >> 12
+        v = get8(y, k * 8) * (4096 - c) + get8(y, k * 8 + 8) * c + ((uu * u >> 12) - 2 * uu + u) * h * get8(s, k * 8) / 4096 + ((uu * u >> 12) - uu) * h * get8(s, k * 8 + 8) / 4096
+        v = mc_within(mc_over_(v, 4096), 0, 255)
+        t[i] = v t[i + 256] = v t[i + 512] = v
+    }
+}
+fn mc_steep(x, y, i) { return (get8(y, i * 8 + 8) - get8(y, i * 8)) * 4096 / (get8(x, i * 8 + 8) - get8(x, i * 8)) }
+# How steep it is at place i. No steeper than three times what lies on either side, and level where it would turn
+fn mc_slope(x, y, w) {
+    i = w & 255
+    n = w >> 8
+    if i == 0 { return mc_steep(x, y, 0) }
+    if i == n - 1 { return mc_steep(x, y, n - 2) }
+    a = mc_steep(x, y, i - 1)
+    b = mc_steep(x, y, i)
+    if a * b <= 0 { return 0 }
+    m = (a + b) / 2
+    l = 3 * mc_least(mc_far(a), mc_far(b))
+    return mc_within(m, 0 - l, l)
+}
+fn mc_tone(t, a, b) { for i in 0 .. 256 { set4(t, i * 4, mc_blend_two(a, b, i)) } }
+# i of 255 on the way from colour a to colour b
+fn mc_blend_two(a, b, i) {
+    r = 0
+    for k in 0 .. 3 { r = r | mc_over_((a >> k * 8 & 255) * (255 - i) + (b >> k * 8 & 255) * i, 255) << k * 8 }
+    return r
+}
+# Row t under adjustment i
+fn mc_adjusted(m, i, t, xy) { a = D_HEAD + i * L_SIZE + L_P mc_adjust_row(t, m[M_TABLES][i * 1032 : i * 1032 + 1024], m[M_D][a : a + 64]) }
+fn mc_adjust_row(t, table, p) {
+    k = get8(p, 0)
+    if k == A_HUE { host(5, "mc_hsl", t, mc_over_((get8(p, 8) % 360 + 360) % 360 * 1536, 360) % 1536 | mc_within(100 + get8(p, 16) + mc_most(get8(p, 16), 0), 0, 400) << 16 | mc_within(100 + get8(p, 24), 0, 200) << 32) return 0 }
+    if k == A_BORDER or k == A_TONE or k == A_GREY { host(5, "mc_toned", t, table) return 0 }
+    host(5, "mc_table", t, table[0 : 768])
+}

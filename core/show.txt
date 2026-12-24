@@ -1,0 +1,114 @@
+# From layers to the picture. Only the box that changed is put together again, row by row.
+use base, doc, adjust
+# Rows of work in M_ROWS, 65536 bytes each
+const R_LAYER = 0       # the points of a layer
+const R_GROUP = 65536   # a layer with those that hold on to it
+const R_OLD = 131072
+const R_COVER = 196608  # one byte for each point
+const R_COVER2 = 262144
+const R_WIDE = 327680   # 8 bytes for each point, up to here plus 131072
+const R_WIDE2 = 458752
+const R_LIST = 589824   # numbers for functions in Canary
+fn mc_row(m, at, n) { return m[M_ROWS][at : at + n] }
+
+# Puts the picture together where it changed. The box that was new, or 0
+fn mc_show(m) {
+    b = m[M_DIRTY]
+    if b == 0 or m[M_SEEN] == 0 { return 0 }
+    m[M_DIRTY] = 0
+    mc_tables(m)
+    p = mc_piece(m[M_S], m[M_SEEN])
+    n = mc_w(b) * 4
+    for y in mc_y(b) .. mc_y(b) + mc_h(b) {
+        a = (y * mc_width(m) + mc_x(b)) * 4
+        mc_show_row(m, p[a : a + n], mc_x(b), y)
+    }
+    return b
+}
+# Row y of the picture from x on, into d. d can also be something else, for a picture that is not kept
+fn mc_show_row(m, d, x, y) {
+    mc_empty(d)
+    mc_layers_on(m, d, x | y << 32, mc_layers(m) << 32)
+}
+# Layers from (which & 0xffffffff) up to (which >> 32) - 1, on what lies in d already
+fn mc_layers_on(m, d, xy, which) {
+    i = which & 0xffffffff
+    n = which >> 32
+    while i < n {
+        # those that hold on to it, up to e
+        e = i + 1
+        while e < n { if not mc_has(m, e, F_HELD) { break } e += 1 }
+        if mc_has(m, i, F_SEEN) {
+            if mc_l(m, i, L_KIND) == K_ADJUST { mc_adjust_on(m, i, d, xy) for k in i + 1 .. e { if mc_has(m, k, F_SEEN) { mc_one_on(m, k, d, xy) } } }
+            else if e == i + 1 { mc_one_on(m, i, d, xy) }
+            else { mc_group_on(m, d, xy, i | e << 32) }
+        }
+        i = e
+    }
+}
+fn mc_one_on(m, i, d, xy) {
+    if mc_l(m, i, L_KIND) == K_ADJUST { return mc_adjust_on(m, i, d, xy) }
+    t = mc_layer_row(m, i, len(d), xy)
+    if kind(t) == 0 { return 0 }
+    mc_faded(m, i, t, xy)
+    mc_meets(d, t, mc_l(m, i, L_WAY))
+}
+fn mc_meets(d, t, way) { if way == 0 { host(5, "mc_over", d, t) } else { host(5, "mc_blend", d, t, way) } }
+# The points of layer i that lie in this row, n bytes. nil if there are none
+fn mc_layer_row(m, i, n, xy) {
+    y = (xy >> 32) - mc_l(m, i, L_Y)
+    if y < 0 or y >= mc_l(m, i, L_H) or mc_l(m, i, L_STRONG) == 0 { return nil }
+    w = mc_l(m, i, L_W)
+    x = (xy & 0xffffffff) - mc_l(m, i, L_X)
+    p = mc_points(m, i)
+    t = mc_row(m, R_LAYER, n)
+    a = mc_most(x, 0)
+    e = mc_least(x + n / 4, w)
+    if a >= e { return nil }
+    if a > x or e < x + n / 4 { mc_empty(t) }
+    paste(t, (a - x) * 4, p[(y * w + a) * 4 : (y * w + e) * 4])
+    return t
+}
+# Its opacity and its mask
+fn mc_faded(m, i, t, xy) {
+    k = mc_l(m, i, L_MASK)
+    o = mc_l(m, i, L_STRONG)
+    if k != 0 { a = (xy >> 32) * mc_width(m) + (xy & 0xffffffff) host(5, "mc_fade", t, mc_piece(m[M_S], k)[a : a + len(t) / 4], o) } else if o < 255 { host(5, "mc_dim", t, o) }
+}
+# Layer i and those above it that hold on to its shape, up to e - 1. which: i | e << 32
+fn mc_group_on(m, d, xy, which) {
+    i = which & 0xffffffff
+    t = mc_layer_row(m, i, len(d), xy)
+    if kind(t) == 0 { return 0 }
+    g = mc_row(m, R_GROUP, len(d))
+    paste(g, 0, t)
+    for k in i + 1 .. which >> 32 { if mc_has(m, k, F_SEEN) {
+        if mc_l(m, k, L_KIND) == K_ADJUST { mc_adjust_on(m, k, g, xy) continue }
+        t = mc_layer_row(m, k, len(d), xy)
+        if kind(t) == 0 { continue }
+        mc_faded(m, k, t, xy)
+        mc_onto(m, g, t, mc_l(m, k, L_WAY))
+    } }
+    mc_faded(m, i, g, xy)
+    mc_meets(d, g, mc_l(m, i, L_WAY))
+}
+# t on d, and d keeps its shape
+fn mc_onto(m, d, t, way) {
+    if way == 0 { host(5, "mc_atop", d, t) return 0 }
+    c = mc_row(m, R_COVER, len(d) / 4)
+    host(5, "mc_alpha", c, d)
+    host(5, "mc_solid", d)
+    host(5, "mc_blend", d, t, way)
+    host(5, "mc_fade", d, c, 255)
+}
+# An adjustment changes what is below it
+fn mc_adjust_on(m, i, d, xy) {
+    t = mc_row(m, R_LAYER, len(d))
+    paste(t, 0, d)
+    mc_adjusted(m, i, t, xy)
+    host(5, "mc_solid", t)
+    mc_faded(m, i, t, xy)
+    mc_onto(m, d, t, mc_l(m, i, L_WAY))
+}
+# Everything in one row of points, for a file or another picture: b, seen
+fn mc_shown(m) { mc_show(m) return mc_piece(m[M_S], m[M_SEEN]) }

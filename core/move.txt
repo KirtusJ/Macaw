@@ -1,0 +1,492 @@
+# Layers and whole pictures are moved, turned, stretched, cut and put together
+use base, doc, show, tools, paint, path, letters, filter
+
+# ---- Turning and stretching a piece. Piece p has w x h points (wh), its corner lies at b. The new points lie where a, b, c, d (65536 is 1) and x, y (1/256) take the old ones.
+# In v: a, b, c, d, x, y: new x = (a * old x + b * old y) / 65536 + x and so on. soft: 1 between points, 0 the nearest
+# Returns a new piece, and its box in v + 48
+fn mc_bent_piece(m, p, box, v) {
+    # the corners say how large it gets
+    x0 = 1 << 40 y0 = x0 x1 = 0 - x0 y1 = x1
+    for i in 0 .. 4 {
+        x = (mc_x(box) + (i & 1) * mc_w(box)) * 256
+        y = (mc_y(box) + (i >> 1) * mc_h(box)) * 256
+        u = mc_over_(get8(v, 0) * x + get8(v, 8) * y, 65536) + get8(v, 32)
+        w = mc_over_(get8(v, 16) * x + get8(v, 24) * y, 65536) + get8(v, 40)
+        x0 = mc_least(x0, u) x1 = mc_most(x1, u) y0 = mc_least(y0, w) y1 = mc_most(y1, w)
+    }
+    # a tenth of a point more is not a point more
+    x0 = sar(x0 + 20, 8) y0 = sar(y0 + 20, 8)
+    w = sar(x1 + 235, 8) - x0
+    h = sar(y1 + 235, 8) - y0
+    if w > SIDE or h > SIDE or mc_far(x0) > 32000 or mc_far(y0) > 32000 { return mc_no(m, "it would get too large") }
+    return mc_bent_into(m, p, box, mc_with_box(v, mc_box(x0, y0, mc_most(w, 1), mc_most(h, 1))))
+}
+fn mc_with_box(v, b) { set8(v, 48, b) return v }
+# The way back, for each new point
+fn mc_bent_into(m, p, box, v) {
+    b = get8(v, 48)
+    q = mc_room(m, mc_w(b) * mc_h(b) * 4)
+    if q == 0 { return 0 }
+    n = bytes(64)
+    if not mc_way_back(n, v, box, b) { return mc_no(m, "nothing would be left of it") }
+    set8(n, 48, get8(v, 56))
+    d = mc_piece(m[M_S], q)
+    s = mc_piece(m[M_S], p)
+    u = get8(n, 16)
+    w = get8(n, 24)
+    for y in 0 .. mc_h(b) {
+        set8(n, 16, u + get8(v, 64) * y)
+        set8(n, 24, w + get8(v, 72) * y)
+        host(5, "mc_moved", d[y * mc_w(b) * 4 : (y + 1) * mc_w(b) * 4], s, n)
+    }
+    return q
+}
+# n gets what mc_moved wants, and v + 64 how far it moves from row to row
+fn mc_way_back(n, v, box, b) {
+    a = get8(v, 0) c = get8(v, 16)
+    e = get8(v, 8) f = get8(v, 24)
+    det = a * f - e * c
+    if mc_far(det) < 1 << 12 { return 0 }
+    k = 1 << 48
+    # the four numbers of the way back, times 65536
+    aa = mc_quot(f << 32, det) ee = mc_quot(0 - e << 32, det)
+    cc = mc_quot(0 - c << 32, det) ff = mc_quot(a << 32, det)
+    set8(n, 0, mc_w(box)) set8(n, 8, mc_h(box))
+    set8(n, 32, aa) set8(n, 40, cc)
+    set8(v, 64, ee) set8(v, 72, ff)
+    x = mc_x(b) * 256 + 128 - get8(v, 32)
+    y = mc_y(b) * 256 + 128 - get8(v, 40)
+    set8(n, 16, mc_over_(aa * x + ee * y, 256) - mc_x(box) * 65536)
+    set8(n, 24, mc_over_(cc * x + ff * y, 256) - mc_y(box) * 65536)
+    return 1
+}
+fn mc_quot(a, b) { if b < 0 { a = 0 - a b = 0 - b } return mc_over_(a, b) }
+
+# ---- Another size. Smaller: each point is the middle of all that it covers. Larger: between points
+fn mc_resized_piece(m, p, wh, new) {
+    w = wh & 0xffffffff h = wh >> 32
+    nw = new & 0xffffffff nh = new >> 32
+    if nw >= w and nh >= h or m[M_TOOL][T_SQUARE] {
+        v = bytes(80)
+        set8(v, 0, nw * 65536 / w) set8(v, 24, nh * 65536 / h)
+        set8(v, 48, mc_box(0, 0, nw, nh))
+        set8(v, 56, 1 - m[M_TOOL][T_SQUARE])
+        return mc_bent_into(m, p, mc_box(0, 0, w, h), v)
+    }
+    # one side can get larger while the other gets smaller
+    if nw > w or nh > h { a = mc_most(nw, w) | mc_most(nh, h) << 32 p = mc_resized_piece(m, p, wh, a) if p == 0 { return 0 } w = a & 0xffffffff h = a >> 32 }
+    q = mc_room(m, nw * nh * 4)
+    if q == 0 { return 0 }
+    n = bytes(64)
+    set8(n, 0, w) set8(n, 8, h)
+    s = mc_piece(m[M_S], p)
+    d = mc_piece(m[M_S], q)
+    for y in 0 .. nh { set8(n, 16, y * h * 256 / nh) set8(n, 24, (y + 1) * h * 256 / nh) mc_smaller_row(d[y * nw * 4 : (y + 1) * nw * 4], s, n, w * 256) }
+    return q
+}
+# Points whose width is no whole number of 1/256: in pieces, so that no error adds up
+fn mc_smaller_row(d, s, n, wide) {
+    k = len(d) / 4
+    x = 0
+    while x < k {
+        e = mc_least(x + 64, k)
+        a = x * wide / k
+        set8(n, 32, a)
+        set8(n, 40, mc_most((e * wide / k - a) / (e - x), 1))
+        host(5, "mc_smaller", d[x * 4 : e * 4], s, n)
+        x = e
+    }
+}
+
+# ---- The layer that is worked on, or what is selected of it
+# Moves by x, y whole points. With a selection the points are lifted, and the selection goes with them
+fn mc_move(m, x, y) {
+    mc_step(m, "Move")
+    i = mc_now(m)
+    if mc_l(m, i, L_KIND) == K_ADJUST { mc_cancel(m) return mc_no(m, "an adjustment is everywhere and cannot be moved") }
+    if mc_has(m, i, F_LOCKED) { mc_cancel(m) return mc_no(m, "this layer is locked") }
+    if mc_d(m, D_SEL) != 0 and mc_l(m, i, L_KIND) == K_POINTS {
+        v = bytes(80)
+        set8(v, 0, 65536) set8(v, 24, 65536) set8(v, 32, x * 256) set8(v, 40, y * 256)
+        return mc_bend_selected(m, i, v)
+    }
+    mc_dirty(m, mc_place_of(m, i))
+    mc_l_set(m, i, L_X, mc_l(m, i, L_X) + x)
+    mc_l_set(m, i, L_Y, mc_l(m, i, L_Y) + y)
+    if mc_l(m, i, L_KIND) == K_TEXT { mc_l_set(m, i, L_P + 8, mc_l(m, i, L_P + 8) + x * 256) mc_l_set(m, i, L_P + 16, mc_l(m, i, L_P + 16) + y * 256) }
+    mc_dirty(m, mc_place_of(m, i))
+    mc_done(m)
+    return 1
+}
+# Turns by a (65536 is all the way round) and stretches (65536 is as it is) around the middle of the layer, or of what is selected. how: a, across, down
+fn mc_bend(m, how, name) {
+    mc_step(m, name)
+    i = mc_now(m)
+    if mc_l(m, i, L_KIND) == K_ADJUST { mc_cancel(m) return mc_no(m, "an adjustment has no shape") }
+    if mc_has(m, i, F_LOCKED) { mc_cancel(m) return mc_no(m, "this layer is locked") }
+    b = mc_shape_of(m, i)
+    if b == 0 { mc_cancel(m) return mc_no(m, "there is nothing on this layer") }
+    a = get8(how, 0)
+    sx = get8(how, 8)
+    sy = get8(how, 16)
+    if mc_l(m, i, L_KIND) == K_TEXT and sx == sy and sx > 0 { return mc_bend_text(m, i, a, sx) }
+    v = bytes(80)
+    set8(v, 0, mc_over_(mc_cos(a) * sx, 65536)) set8(v, 8, 0 - mc_over_(mc_sin(a) * sy, 65536))
+    set8(v, 16, mc_over_(mc_sin(a) * sx, 65536)) set8(v, 24, mc_over_(mc_cos(a) * sy, 65536))
+    x = mc_x(b) * 256 + mc_w(b) * 128
+    y = mc_y(b) * 256 + mc_h(b) * 128
+    set8(v, 32, x - mc_over_(get8(v, 0) * x + get8(v, 8) * y, 65536))
+    set8(v, 40, y - mc_over_(get8(v, 16) * x + get8(v, 24) * y, 65536))
+    # a quarter turn or a mirror stays sharp, and has to end on whole points
+    straight = get8(v, 0) & 65535 == 0 and get8(v, 8) & 65535 == 0
+    if straight { set8(v, 32, sar(get8(v, 32) + 128, 8) << 8) set8(v, 40, sar(get8(v, 40) + 128, 8) << 8) }
+    set8(v, 56, not (straight or m[M_TOOL][T_SQUARE]))
+    if mc_l(m, i, L_KIND) == K_TEXT { mc_l_set(m, i, L_KIND, K_POINTS) m[M_SAYS] = "the text became points" }
+    if mc_d(m, D_SEL) != 0 { return mc_bend_selected(m, i, v) }
+    p = mc_l(m, i, L_PIECE)
+    mc_dirty(m, mc_place_of(m, i))
+    q = mc_bent_piece(m, p, mc_place_of(m, i), v)
+    if q == 0 { mc_cancel(m) return 0 }
+    mc_put(m, i, q, get8(v, 48))
+    mc_dirty(m, mc_place_of(m, i))
+    mc_done(m)
+    return 1
+}
+# The box around what is there: of the selection, of a text, or of the points of a layer that are not empty
+fn mc_shape_of(m, i) {
+    if mc_d(m, D_SEL) != 0 { return mc_cover_box(m, mc_d(m, D_SEL)) }
+    if mc_l(m, i, L_KIND) == K_ADJUST { return 0 }
+    b = mc_place_of(m, i)
+    p = mc_points(m, i)
+    w = mc_w(b)
+    c = mc_row(m, R_COVER, w)
+    x0 = w x1 = 0 y0 = -1 y1 = 0
+    for y in 0 .. mc_h(b) {
+        host(5, "mc_alpha", c, p[y * w * 4 : (y + 1) * w * 4])
+        if count(c, 0) == w { continue }
+        if y0 < 0 { y0 = y }
+        y1 = y + 1
+        x = 0
+        while x < x0 { if c[x] != 0 { break } x += 1 }
+        x0 = x
+        x = w
+        while x > x1 { if c[x - 1] != 0 { break } x -= 1 }
+        x1 = x
+    }
+    if y0 < 0 { return 0 }
+    return mc_box(mc_x(b) + x0, mc_y(b) + y0, x1 - x0, y1 - y0)
+}
+# What is selected is lifted, goes through v, and is put down again. The selection goes with it. The step ends
+fn mc_bend_selected(m, i, v) {
+    if not mc_grow(m, i, mc_all(m)) { mc_cancel(m) return 0 }
+    k = mc_d(m, D_SEL)
+    b = mc_cover_box(m, k)
+    w = mc_w(b)
+    n = w * mc_h(b)
+    up = mc_room(m, n * 4)
+    mask = mc_room(m, n * 4)
+    q = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+    if up == 0 or mask == 0 or q == 0 { mc_cancel(m) return 0 }
+    l = list(4)
+    l[0] = k l[1] = up l[2] = mask l[3] = b
+    for y in 0 .. mc_h(b) { mc_lift_row(m, mc_piece(m[M_S], q), l, y) }
+    mc_put(m, i, q, mc_place_of(m, i))
+    return mc_put_down(m, up, mask, mc_with_box_(v, b))
+}
+# Row y of what is selected leaves the points d of the layer. l: the selection, where the points go, where their opacity goes, the box
+fn mc_lift_row(m, d, l, y) {
+    s = m[M_S]
+    i = mc_now(m)
+    b = l[3]
+    w = mc_w(b)
+    a = (((mc_y(b) + y - mc_l(m, i, L_Y)) * mc_l(m, i, L_W)) + mc_x(b) - mc_l(m, i, L_X)) * 4
+    e = (mc_y(b) + y) * mc_width(m) + mc_x(b)
+    c = mc_piece(s, l[0])[e : e + w]
+    o = mc_piece(s, l[1])[y * w * 4 : (y + 1) * w * 4]
+    paste(o, 0, d[a : a + w * 4])
+    host(5, "mc_fade", o, c, 255)
+    t = mc_piece(s, l[2])[y * w * 4 : (y + 1) * w * 4]
+    host(5, "mc_ink", t, c, 0xff000000)
+    host(5, "mc_out", d[a : a + w * 4], t)
+}
+fn mc_with_box_(v, b) { set8(v, 48, 0) o = bytes(88) paste(o, 0, v) set8(o, 80, b) return o }
+# Row y of what was lifted comes down. l: its points, its opacity, the new selection, the box
+fn mc_put_row(m, l, y) {
+    i = mc_now(m)
+    z = l[3]
+    w = mc_w(z)
+    a = ((mc_y(z) + y - mc_l(m, i, L_Y)) * mc_l(m, i, L_W) + mc_x(z) - mc_l(m, i, L_X)) * 4
+    host(5, "mc_over", mc_points(m, i)[a : a + w * 4], mc_piece(m[M_S], l[0])[y * w * 4 : (y + 1) * w * 4])
+    o = mc_common(mc_box(mc_x(z), mc_y(z) + y, w, 1), mc_all(m))
+    if o == 0 { return 0 }
+    a = mc_y(o) * mc_width(m) + mc_x(o)
+    e = (y * w + mc_x(o) - mc_x(z)) * 4
+    host(5, "mc_alpha", mc_piece(m[M_S], l[2])[a : a + mc_w(o)], mc_piece(m[M_S], l[1])[e : e + mc_w(o) * 4])
+}
+fn mc_put_down(m, up, mask, v) {
+    b = get8(v, 80)
+    p = mc_bent_piece(m, up, b, v)
+    if p == 0 { mc_cancel(m) return 0 }
+    k = mc_bent_piece(m, mask, b, v)
+    c = mc_cover_new(m)
+    if k == 0 or c == 0 { mc_cancel(m) return 0 }
+    z = get8(v, 48)
+    i = mc_now(m)
+    if not mc_grow(m, i, z) { mc_cancel(m) return 0 }
+    l = list(4)
+    l[0] = p l[1] = k l[2] = c l[3] = z
+    for y in 0 .. mc_h(z) { mc_put_row(m, l, y) }
+    if mc_common(z, mc_all(m)) == 0 { c = 0 }
+    mc_sel_set(m, c)
+    mc_dirty(m, mc_all(m))
+    mc_done(m)
+    return 1
+}
+
+# ---- Text is made again from its words whenever something changes. Its numbers in L_P: size in 1/16, x and y of its beginning in 1/256, letter distance in 1/1000,
+# 0 left 1 middle 2 right, line distance in hundredths, colour, face | angle << 8
+fn mc_text_made(m, i) {
+    q = m[M_PATH]
+    f = mc_face(m, mc_l(m, i, L_P + 56) & 255)
+    if kind(f) == 0 { return mc_no(m, "this font is not there") }
+    h = list(6)
+    h[0] = mc_l(m, i, L_P)
+    h[1] = 0
+    h[2] = 0
+    for k in 3 .. 6 { h[k] = mc_l(m, i, L_P + k * 8) }
+    mc_path_new(q)
+    a = mc_l(m, i, L_P + 56) >> 8
+    mc_path_move(q, mc_cos(a), mc_sin(a), mc_l(m, i, L_P + 8) & 0xffffffff | mc_l(m, i, L_P + 16) << 32)
+    mc_text_drawn(q, f, mc_text(m, i), h)
+    b = mc_path_box_of(q)
+    if b == 0 { b = mc_box(sar(mc_l(m, i, L_P + 8), 8), sar(mc_l(m, i, L_P + 16), 8), 1, 1) }
+    if mc_w(b) > SIDE or mc_h(b) > SIDE { return mc_no(m, "this text is too large") }
+    p = mc_room(m, mc_w(b) * mc_h(b) * 4)
+    if p == 0 { return 0 }
+    mc_dirty(m, mc_place_of(m, i))
+    mc_put(m, i, p, b)
+    mc_dirty(m, b)
+    w = mc_w(b) * 4
+    if mc_path_fill(m, b) == 0 { return 1 }
+    b = q[Q_BOX]
+    for y in 0 .. mc_h(b) { host(5, "mc_ink", mc_piece(m[M_S], p)[y * w : y * w + mc_w(b) * 4], mc_path_row(m, mc_y(b) + y), mc_l(m, i, L_P + 48)) }
+    return 1
+}
+fn mc_face(m, i) { l = m[M_FONTS] if kind(l) != 3 { return nil } if i >= len(l) { return nil } return l[i] }
+fn mc_bend_text(m, i, a, s) {
+    # around the middle of what is seen
+    b = mc_shape_of(m, i)
+    if mc_l(m, i, L_W) > 0 { b = mc_place_of(m, i) }
+    x = mc_x(b) * 256 + mc_w(b) * 128
+    y = mc_y(b) * 256 + mc_h(b) * 128
+    u = mc_over_((mc_l(m, i, L_P + 8) - x) * s, 65536)
+    w = mc_over_((mc_l(m, i, L_P + 16) - y) * s, 65536)
+    mc_l_set(m, i, L_P + 8, x + mc_over_(u * mc_cos(a) - w * mc_sin(a), 65536))
+    mc_l_set(m, i, L_P + 16, y + mc_over_(u * mc_sin(a) + w * mc_cos(a), 65536))
+    mc_l_set(m, i, L_P, mc_within(mc_over_(mc_l(m, i, L_P) * s, 65536), 16, 32000))
+    mc_l_set(m, i, L_P + 56, mc_l(m, i, L_P + 56) & 255 | (((mc_l(m, i, L_P + 56) >> 8) + a) & 65535) << 8)
+    if not mc_text_made(m, i) { mc_cancel(m) return 0 }
+    mc_done(m)
+    return 1
+}
+
+# ---- Layers together
+# Layer i and the one below it become one
+fn mc_merge(m) {
+    i = mc_now(m)
+    if i == 0 { return mc_no(m, "there is no layer below this one") }
+    if mc_l(m, i - 1, L_KIND) == K_ADJUST { return mc_no(m, "the layer below is an adjustment. Merge that one first") }
+    mc_step(m, "Merge down")
+    b = mc_common(mc_around(mc_place_of(m, i), mc_place_of(m, i - 1)), mc_all(m))
+    if mc_l(m, i, L_KIND) == K_ADJUST or b == 0 { b = mc_all(m) }
+    q = mc_room(m, mc_width(m) * mc_height(m) * 4)
+    if q == 0 { mc_cancel(m) return 0 }
+    way = mc_l(m, i - 1, L_WAY)
+    mc_l_set(m, i - 1, L_WAY, 0)
+    mc_l_set(m, i - 1, L_FLAGS, mc_l(m, i - 1, L_FLAGS) | F_SEEN)
+    held = mc_l(m, i - 1, L_FLAGS) & F_HELD
+    mc_l_set(m, i - 1, L_FLAGS, mc_l(m, i - 1, L_FLAGS) & -3)
+    mc_tables(m)
+    w = mc_width(m) * 4
+    for y in 0 .. mc_height(m) { mc_layers_on(m, mc_piece(m[M_S], q)[y * w : y * w + w], y << 32, i - 1 | i + 1 << 32) }
+    mc_layer_gone(m, i)
+    i -= 1
+    mc_put(m, i, q, mc_all(m))
+    mc_l_set(m, i, L_KIND, K_POINTS)
+    mc_l_set(m, i, L_WAY, way)
+    mc_l_set(m, i, L_STRONG, 255)
+    mc_l_set(m, i, L_MASK, 0)
+    mc_l_set(m, i, L_FLAGS, mc_l(m, i, L_FLAGS) | held)
+    set8(m[M_D], D_NOW, i)
+    mc_dirty(m, mc_all(m))
+    mc_done(m)
+    return 1
+}
+# Everything that is seen becomes one layer
+fn mc_flat(m) {
+    mc_show(m)
+    mc_step(m, "Flatten")
+    q = mc_copied_piece(m, m[M_SEEN])
+    if q == 0 { mc_cancel(m) return 0 }
+    while mc_layers(m) > 1 { mc_layer_gone(m, 1) }
+    mc_l_set(m, 0, L_KIND, K_POINTS)
+    mc_put(m, 0, q, mc_all(m))
+    mc_l_set(m, 0, L_WAY, 0) mc_l_set(m, 0, L_STRONG, 255) mc_l_set(m, 0, L_MASK, 0) mc_l_set(m, 0, L_FLAGS, F_SEEN)
+    set8(m[M_D], D_NOW, 0)
+    mc_dirty(m, mc_all(m))
+    mc_done(m)
+    return 1
+}
+# A copy of layer i above it, or of what is selected of it
+fn mc_layer_copy(m, only) {
+    i = mc_now(m)
+    mc_step(m, "Copy of the layer")
+    if mc_layers(m) == LAYERS { mc_cancel(m) return mc_no(m, "there can be 64 layers") }
+    mc_layer_at(m, i + 1, mc_name(m, i))
+    d = m[M_D]
+    a = D_HEAD + i * L_SIZE
+    id = mc_l(m, i + 1, L_ID)
+    paste(d, a + L_SIZE, d[a : a + L_SIZE])
+    mc_l_set(m, i + 1, L_ID, id)
+    if mc_l(m, i, L_KIND) != K_ADJUST {
+        q = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+        if q == 0 { mc_cancel(m) return 0 }
+        mc_l_set(m, i + 1, L_PIECE, q)
+        if only and mc_d(m, D_SEL) != 0 {
+            mc_l_set(m, i + 1, L_KIND, K_POINTS)
+            w = mc_l(m, i, L_W)
+            c = mc_row(m, R_COVER, w)
+            for y in 0 .. mc_l(m, i, L_H) { mc_sel_on_row(m, c, y + mc_l(m, i, L_Y), mc_l(m, i, L_X)) host(5, "mc_fade", mc_piece(m[M_S], q)[y * w * 4 : (y + 1) * w * 4], c, 255) }
+        }
+    }
+    mc_dirty(m, mc_all(m))
+    mc_done(m)
+    return 1
+}
+
+# ---- The whole picture
+# Another frame: box b of the old one becomes the picture. No layer loses a point
+fn mc_frame(m, b, name) {
+    if b == 0 or mc_w(b) > SIDE or mc_h(b) > SIDE { return mc_no(m, "a side has to be between 1 and 16384 points") }
+    mc_step(m, name)
+    k = mc_d(m, D_SEL)
+    if k != 0 { k = mc_cover_cut(m, k, b) if k == 0 { mc_cancel(m) return 0 } }
+    for i in 0 .. mc_layers(m) {
+        e = mc_l(m, i, L_MASK)
+        if e != 0 { e = mc_cover_cut(m, e, b) if e == 0 { mc_cancel(m) return 0 } mc_l_set(m, i, L_MASK, e) }
+        if mc_l(m, i, L_KIND) == K_ADJUST { continue }
+        mc_l_set(m, i, L_X, mc_l(m, i, L_X) - mc_x(b))
+        mc_l_set(m, i, L_Y, mc_l(m, i, L_Y) - mc_y(b))
+        if mc_l(m, i, L_KIND) == K_TEXT { mc_l_set(m, i, L_P + 8, mc_l(m, i, L_P + 8) - mc_x(b) * 256) mc_l_set(m, i, L_P + 16, mc_l(m, i, L_P + 16) - mc_y(b) * 256) }
+    }
+    if name == "Crop" { k = 0 }
+    mc_sel_set(m, k)
+    return mc_frame_end(m, mc_w(b), mc_h(b))
+}
+fn mc_frame_end(m, w, h) {
+    set8(m[M_D], D_W, w)
+    set8(m[M_D], D_H, h)
+    if not mc_resized(m) { mc_cancel(m) return 0 }
+    mc_done(m)
+    return 1
+}
+# Box b out of a piece with a byte for each point. What lies outside is 0
+fn mc_cover_cut(m, k, b) {
+    q = mc_room(m, mc_w(b) * mc_h(b))
+    if q == 0 { return 0 }
+    o = mc_common(b, mc_all(m))
+    if o == 0 { return q }
+    for y in mc_y(o) .. mc_y(o) + mc_h(o) { a = y * mc_width(m) + mc_x(o) paste(mc_piece(m[M_S], q), (y - mc_y(b)) * mc_w(b) + mc_x(o) - mc_x(b), mc_piece(m[M_S], k)[a : a + mc_w(o)]) }
+    return q
+}
+# Another size for everything
+fn mc_scale_all(m, w, h) {
+    if w < 1 or h < 1 or w > SIDE or h > SIDE { return mc_no(m, "a side has to be between 1 and 16384 points") }
+    mc_step(m, "Size")
+    ow = mc_width(m)
+    oh = mc_height(m)
+    for i in 0 .. mc_layers(m) {
+        e = mc_l(m, i, L_MASK)
+        if e != 0 { e = mc_cover_scaled(m, e, w | h << 32) if e == 0 { mc_cancel(m) return 0 } mc_l_set(m, i, L_MASK, e) }
+        if mc_l(m, i, L_KIND) == K_ADJUST { continue }
+        if mc_l(m, i, L_KIND) == K_TEXT and w * oh == h * ow {
+            mc_l_set(m, i, L_P, mc_most(mc_l(m, i, L_P) * w / ow, 16)) mc_l_set(m, i, L_P + 8, mc_l(m, i, L_P + 8) * w / ow) mc_l_set(m, i, L_P + 16, mc_l(m, i, L_P + 16) * h / oh)
+            if not mc_text_made(m, i) { mc_cancel(m) return 0 }
+            continue
+        }
+        mc_l_set(m, i, L_KIND, K_POINTS)
+        nw = mc_most(mc_over_(mc_l(m, i, L_W) * w, ow), 1)
+        nh = mc_most(mc_over_(mc_l(m, i, L_H) * h, oh), 1)
+        if nw > SIDE or nh > SIDE { mc_cancel(m) return mc_no(m, "a layer would get too large") }
+        q = mc_resized_piece(m, mc_l(m, i, L_PIECE), mc_l(m, i, L_W) | mc_l(m, i, L_H) << 32, nw | nh << 32)
+        if q == 0 { mc_cancel(m) return 0 }
+        mc_put(m, i, q, mc_box(mc_over_(mc_l(m, i, L_X) * w, ow), mc_over_(mc_l(m, i, L_Y) * h, oh), nw, nh))
+    }
+    k = mc_d(m, D_SEL)
+    if k != 0 { k = mc_cover_scaled(m, k, w | h << 32) }
+    mc_sel_set(m, k)
+    return mc_frame_end(m, w, h)
+}
+# Bytes are points without colour for a while
+fn mc_cover_scaled(m, k, new) {
+    n = mc_width(m) * mc_height(m)
+    p = mc_room(m, n * 4)
+    if p == 0 { return 0 }
+    host(5, "mc_ink", mc_piece(m[M_S], p), mc_piece(m[M_S], k), 0xff000000)
+    q = mc_resized_piece(m, p, mc_width(m) | mc_height(m) << 32, new)
+    c = mc_room(m, (new & 0xffffffff) * (new >> 32))
+    if q == 0 or c == 0 { return 0 }
+    host(5, "mc_alpha", mc_piece(m[M_S], c), mc_piece(m[M_S], q))
+    mc_give(m[M_S], p)
+    mc_give(m[M_S], q)
+    return c
+}
+# The whole picture turned by k quarters, or mirrored: 4 across, 5 down
+fn mc_all_turned(m, k) {
+    if k == 0 { return 1 }
+    w = mc_width(m)
+    h = mc_height(m)
+    v = bytes(80)
+    l = "1 0 0 1 0 0 0 -1 1 0 1 0 -1 0 0 -1 1 1 0 1 -1 0 0 1 -1 0 0 1 1 0 1 0 0 -1 0 1 "
+    for i in 0 .. 4 { set8(v, i * 8, 65536 * mc_number_at(l, k * 6 + i)) }
+    # where the old corner goes: the sides are changed over for one and three quarters
+    x = w y = h
+    if k == 1 { x = h y = 0 }
+    if k == 3 { x = 0 y = w }
+    set8(v, 32, x * mc_number_at(l, k * 6 + 4) * 256)
+    set8(v, 40, y * mc_number_at(l, k * 6 + 5) * 256)
+    mc_step(m, "Turn everything")
+    for i in 0 .. mc_layers(m) { if not mc_layer_turned(m, i, v, k) { mc_cancel(m) return 0 } }
+    if mc_d(m, D_SEL) != 0 { mc_sel_set(m, mc_cover_turned(m, mc_d(m, D_SEL), v)) }
+    if k == 1 or k == 3 { return mc_frame_end(m, h, w) }
+    return mc_frame_end(m, w, h)
+}
+fn mc_layer_turned(m, i, v, k) {
+    e = mc_l(m, i, L_MASK)
+    if e != 0 { e = mc_cover_turned(m, e, v) if e == 0 { return 0 } mc_l_set(m, i, L_MASK, e) }
+    if mc_l(m, i, L_KIND) == K_ADJUST { return 1 }
+    if mc_l(m, i, L_KIND) == K_TEXT and k < 4 {
+        x = mc_l(m, i, L_P + 8) y = mc_l(m, i, L_P + 16)
+        mc_l_set(m, i, L_P + 8, mc_over_(get8(v, 0) * x + get8(v, 8) * y, 65536) + get8(v, 32))
+        mc_l_set(m, i, L_P + 16, mc_over_(get8(v, 16) * x + get8(v, 24) * y, 65536) + get8(v, 40))
+        a = mc_l(m, i, L_P + 56)
+        mc_l_set(m, i, L_P + 56, a & 255 | ((a >> 8) + k * 16384 & 65535) << 8)
+        return mc_text_made(m, i)
+    }
+    mc_l_set(m, i, L_KIND, K_POINTS)
+    q = mc_bent_piece(m, mc_l(m, i, L_PIECE), mc_place_of(m, i), v)
+    if q == 0 { return 0 }
+    mc_put(m, i, q, get8(v, 48))
+    return 1
+}
+fn mc_cover_turned(m, k, v) {
+    n = mc_width(m) * mc_height(m)
+    p = mc_room(m, n * 4)
+    c = mc_room(m, n)
+    if p == 0 or c == 0 { return 0 }
+    host(5, "mc_ink", mc_piece(m[M_S], p), mc_piece(m[M_S], k), 0xff000000)
+    q = mc_bent_piece(m, p, mc_all(m), v)
+    if q == 0 { return 0 }
+    host(5, "mc_alpha", mc_piece(m[M_S], c), mc_piece(m[M_S], q))
+    return c
+}

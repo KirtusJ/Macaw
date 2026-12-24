@@ -774,19 +774,21 @@ fn mc_checker(d: write u32[n], n, p: read u32[4])
   link done
     return
 
-# ---- One row of a gradient. t: 256 colours. p: 0 straight, 1 round, 2 there and back; u and how it changes, v and how it changes, 1/65536 of the way;
+# ---- One row of a gradient. t: 256 colours. p: 0 straight, 1 round, 2 there and back; u and how it changes, v and how it changes, 1/2^32 of the way;
 # what comes behind the end: 0 the last colour, 1 again, 2 back; and a number that spreads the rounding
 fn mc_way(p: read i64[8], i: i64) -> u64
     u: i64 = p[2]
     u *= i
     x: i64 = p[1]
     u += x
+    u = u >> 16
     k: i64 = p[0]
     if k != 1 -> straight
     v: i64 = p[4]
     v *= i
     x: i64 = p[3]
     v += x
+    v = v >> 16
     a: f64 = u
     b: f64 = v
     a = a * a

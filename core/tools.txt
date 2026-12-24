@@ -1,0 +1,46 @@
+# What the hand holds: colours, brush, pen. None of it belongs to a picture, so undo does not touch it
+const T_COLOUR = 0      # 0xAARRGGBB, always there completely
+const T_GROUND = 1
+const T_SIZE = 2        # how wide the brush is, in 1/16 points
+const T_HARD = 3        # 0 to 100
+const T_STRONG = 4      # the most that a stroke covers, 0 to 255
+const T_FLOW = 5        # how much each touch brings, 1 to 100
+const T_SPACE = 6       # how far apart touches are, in 1/100 of the size
+const T_WAY = 7
+const T_BUILD = 8       # 1: touches of one stroke add up
+const T_ROUND = 9       # how high the brush is for its width, 5 to 100
+const T_ANGLE = 10      # degrees
+const T_SQUARE = 11     # 1: whole points only, for small pictures
+const T_SMOOTH = 12     # 0 to 100: how slowly the brush follows the hand
+const T_FILL = 13       # shapes: 1 they are filled, 2 they have an edge, 3 both
+const T_PEN = 14        # how wide the edge is, in 1/16 points
+const T_EDGE = 15       # its colour
+const T_NEAR = 16       # how alike colours have to be, 0 to 255
+const T_ALL = 17        # 1: the bucket, the wand and the pipette look at the whole picture, 0 at the layer
+const T_FACE = 18       # letters: 0 plain, 1 bold, 2 all of one width, 3 with serifs
+const T_STOPS = 19      # 256 colours of the gradient
+const T_BEND = 20       # which gradient: 0 straight, 1 round, 2 there and back
+const T_BEHIND = 21     # behind its end: 0 the last colour, 1 again, 2 back
+const T_SOFT = 22       # 1: the bucket and the wand have soft edges
+const T_SELECT = 23     # a new selection: 0 alone, 1 more, 2 less, 3 only what both have
+const T_LINES = 24      # 0 round ends and corners, 1 cut
+const T_MANY = 25
+fn mc_tools() {
+    t = list(T_MANY)
+    for i in 0 .. T_MANY { t[i] = 0 }
+    t[T_COLOUR] = 0xffd7263d
+    t[T_GROUND] = 0xffffffff
+    t[T_SIZE] = 24 * 16
+    t[T_HARD] = 80
+    t[T_STRONG] = 255
+    t[T_FLOW] = 100
+    t[T_SPACE] = 10
+    t[T_ROUND] = 100
+    t[T_FILL] = 1
+    t[T_PEN] = 4 * 16
+    t[T_EDGE] = 0xff1b1b1e
+    t[T_NEAR] = 24
+    t[T_SOFT] = 1
+    t[T_STOPS] = bytes(1024)
+    return t
+}

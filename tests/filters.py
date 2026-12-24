@@ -111,8 +111,8 @@ e = np.frombuffer(call('mc_dab', 'dt', bytes(W * W * 2), b'', I(W, 0, W, W, -30 
 
 # ---- Gradients
 stops = np.array([[i, 255 - i, 128, 255] for i in range(256)], 'u1'); n = np.arange(1000)
-g = u8(call('mc_gradient', 'dst', bytes(4000), stops, I(0, -6553, 100, 0, 0, 0, 7, 0)), 1000, 4).astype(int); pos = np.clip((-6553 + n * 100) / 65536, 0, 65535 / 65536) * 255; close('gradient, straight', g[:, 0], pos.round(), 1); tell('its rounding is fair', int(abs((g[:, 0] - pos).mean()) > .06), 1000, f'({(g[:, 0] - pos).mean():.3f})')
-g = u8(call('mc_gradient', 'dst', bytes(4000), stops, I(1, -65536, 131, 30000, 0, 0, 7, 0)), 1000, 4).astype(int); pos = np.clip(np.hypot(-65536 + n * 131, 30000) / 65536, 0, 65535 / 65536) * 255; close('gradient, round', g[:, 0], pos.round(), 1)
+g = u8(call('mc_gradient', 'dst', bytes(4000), stops, I(0, -6553 << 16, 100 << 16, 0, 0, 0, 7, 0)), 1000, 4).astype(int); pos = np.clip((-6553 + n * 100) / 65536, 0, 65535 / 65536) * 255; close('gradient, straight', g[:, 0], pos.round(), 1); tell('its rounding is fair', int(abs((g[:, 0] - pos).mean()) > .06), 1000, f'({(g[:, 0] - pos).mean():.3f})')
+g = u8(call('mc_gradient', 'dst', bytes(4000), stops, I(1, -65536 << 16, 131 << 16, 30000 << 16, 0, 0, 7, 0)), 1000, 4).astype(int); pos = np.clip(np.hypot(-65536 + n * 131, 30000) / 65536, 0, 65535 / 65536) * 255; close('gradient, round', g[:, 0], pos.round(), 1)
 
 # ---- Grain and squares
 q = np.full((100, 100, 4), 128, 'u1'); q[..., 3] = 200; G = np.array([u8(call('mc_grain', 'dt', q[y], b'', np.array([0, y, 5, 40, 0, 0, 0, 0], 'u4')), 100, 4).astype(int) for y in range(100)]); d = G[..., :3] - 128

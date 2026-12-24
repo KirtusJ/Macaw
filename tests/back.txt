@@ -1,0 +1,55 @@
+# Does lines of commands and looks after each: is the picture that was put together from changed parts the same as one put together anew?
+# Then back through all steps and forward again: is each picture the one it was?
+use base, doc, show, adjust, tools, paint, path, letters, filter, move, do, act, here_not
+fn sum(b) {
+    h = 0x1234567
+    i = 0
+    while i + 4 <= len(b) { h = ((h ^ get4(b, i)) & 0xffffffff) * 1000000007 h = h ^ h >> 29 i += 4 }
+    while i < len(b) { h = ((h ^ b[i]) & 0xffffffff) * 1000000007 h = h ^ h >> 29 i += 1 }
+    return h & 0xffffffffffff
+}
+# The picture as a number, once by its changed parts and once from the beginning
+fn seen(m, what) {
+    a = sum(mc_shown(m))
+    m[M_DIRTY] = mc_all(m)
+    b = sum(mc_shown(m))
+    if a != b { log(join("WRONG parts and whole are not the same: ", what, "\n")) }
+    # and everything that belongs to it, seen or not
+    for i in 0 .. mc_layers(m) { if mc_l(m, i, L_KIND) != K_ADJUST { b = b * 31 + sum(mc_points(m, i)) & 0xffffffffffffff } if mc_l(m, i, L_MASK) != 0 { b = b * 31 + sum(mc_piece(m[M_S], mc_l(m, i, L_MASK))) & 0xffffffffffffff } }
+    if mc_d(m, D_SEL) != 0 { b = b * 31 + sum(mc_piece(m[M_S], mc_d(m, D_SEL))) & 0xffffffffffffff }
+    return b ^ mc_width(m) << 40 ^ mc_layers(m) << 56
+}
+fn main(lines, all) {
+    m = mc_begin_all(700 << 20, 200 << 20)
+    m[M_TOOL] = mc_tools() m[M_STROKE] = mc_strokes() m[M_PATH] = mc_paths()
+    m[M_FONTS] = mc_fonts(all)
+    was = bytes(80000)
+    at = 0
+    good = 0
+    refused = 0
+    mc_do(m, lines[0 : find(lines, 10, 0)])
+    at = find(lines, 10, 0) + 1
+    set8(was, 0, seen(m, "new"))
+    while at < len(lines) {
+        e = find(lines, 10, at)
+        k = m[M_AT]
+        if mc_do(m, lines[at : e]) { good += 1 } else {
+            refused += 1
+            if m[M_AT] != k { log(join("WRONG refused, but there is a step: ", lines[at : e], "\n")) }
+            if kind(m[M_WHY]) != 2 { log(join("WRONG refused without a reason: ", lines[at : e], "\n")) }
+        }
+        v = seen(m, lines[at : e])
+        if m[M_AT] == k and v != get8(was, k * 8) { log(join("WRONG another picture without a step: ", lines[at : e], "\n")) }
+        set8(was, m[M_AT] * 8, v)
+        at = e + 1
+    }
+    n = m[M_LAST]
+    first_ = m[M_FIRST]
+    for round_ in 0 .. 2 {
+        while mc_undo(m) { if seen(m, "back") != get8(was, m[M_AT] * 8) { log(join("WRONG back at step ", decimal(m[M_AT]), " ", mc_step_name(m, m[M_AT]), "\n")) } }
+        if m[M_AT] != first_ { log("WRONG it does not go back to the first\n") }
+        while mc_redo(m) { if seen(m, "again") != get8(was, m[M_AT] * 8) { log(join("WRONG again at step ", decimal(m[M_AT]), " ", mc_step_name(m, m[M_AT] - 1), "\n")) } }
+        if m[M_AT] != n { log("WRONG it does not go forward to the last\n") }
+    }
+    log(join(decimal(good), " done, ", decimal(refused), " refused, ", decimal(n - first_), " steps back and forward twice, ", decimal(m[M_S][S_USED] >> 20), " MiB used\n"))
+}
