@@ -5,41 +5,61 @@ fn mc_crc_new() { t = bytes(8192) host(5, "mc_crc_table", t) return t }
 # c: the sum of what was before, 0 at the beginning. t: from mc_crc_new
 fn mc_crc_of(t, b, c) { return host(5, "mc_crc", t, b, c) }
 
-# ---- Unpacking. z: see kernels/5_files.txt, and in element 8 what comes next: 0 a block, 1 letters, 4 plain bytes, 5 nothing more
+# ---- Unpacking. z: see kernels/5_files.txt. There places count from a window, so that no call has to be handed all of a large file.
+# Behind those numbers, in bytes: 32 what comes next (0 a block, 1 letters, 4 plain bytes, 5 nothing more), 40 where the input goes on, 48 where the output does
 fn mc_unpacker() { return bytes(32768) }
-# Fills o from element 2 of z on. 0: all is unpacked, 1: o has no room for more (274 bytes always stay empty), 2: damaged, 3: the input ends too early
+fn mc_unpacked_to(z) { return get8(z, 48) }
+fn mc_unpack_to(z, at) { set8(z, 48, at) }
+# How much of the input was used
+fn mc_unpack_used(z) { return get8(z, 40) - get4(z, 4) / 8 }
+fn _min(a, b) { if a < b { return a } return b }
+# Fills o. 0: all is unpacked, 1: o has no room for more (274 bytes always stay empty), 2: damaged, 3: the input ends too early
 fn mc_unpack(z, b, o) {
     loop {
         k = get4(z, 32)
         if k == 5 { return 0 }
-        if k == 0 {
-            k = host(5, "mc_z_head", z, b)
-            if k == 2 or k == 3 { return k }
-            set4(z, 32, k | (k == 0))
-            continue
-        }
-        if k == 4 { k = _plain(z, b, o) } else { k = host(5, "mc_z_run", z, b, o) }
+        if k == 4 { k = _plain(z, b, o) } else { k = _letters(z, b, o, k) }
+        if k == 1 and get8(z, 48) + 274 + 258 < len(o) { continue }
         if k { return k }
-        set4(z, 32, get4(z, 12) * 5)
     }
+}
+# A block begins, or its letters go on
+fn _letters(z, b, o, k) {
+    from = get8(z, 40)
+    at = get8(z, 48)
+    to = _min(at + 1048576, len(o))
+    # a byte takes at most 15 bits
+    p = b[from : _min(from + (to - at) * 2 + 4096, len(b))]
+    set4(z, 0, 0)
+    if k == 0 {
+        k = host(5, "mc_z_head", z, p)
+        set8(z, 40, from + get4(z, 0))
+        if k == 2 or k == 3 { return k }
+        set4(z, 32, k | (k == 0))
+        return 0
+    }
+    k = at - _min(at, 32768)
+    set4(z, 8, at - k)
+    p = host(5, "mc_z_run", z, p, o[k : to])
+    set8(z, 40, from + get4(z, 0))
+    set8(z, 48, k + get4(z, 8))
+    if p == 0 { set4(z, 32, get4(z, 12) * 5) }
+    return p
 }
 # What is not packed. First come the bytes that were read ahead
 fn _plain(z, b, o) {
-    from = get4(z, 0) - get4(z, 4) / 8
-    set4(z, 0, from)
+    from = mc_unpack_used(z)
     set4(z, 4, 0)
     set8(z, 24, 0)
-    at = get4(z, 8)
+    at = get8(z, 48)
     n = get4(z, 16)
-    k = n
-    if k > len(b) - from { k = len(b) - from }
-    if k > len(o) - 274 - at { k = len(o) - 274 - at }
+    k = _min(_min(n, len(b) - from), len(o) - 274 - at)
     if k < 0 { return 1 }
     paste(o, at, b[from : from + k])
-    set4(z, 0, from + k)
-    set4(z, 8, at + k)
+    set8(z, 40, from + k)
+    set8(z, 48, at + k)
     set4(z, 16, n - k)
-    if n == k { return 0 }
+    if n == k { set4(z, 32, get4(z, 12) * 5) return 0 }
     if from + k == len(b) { return 3 }
     return 1
 }
@@ -48,19 +68,8 @@ fn mc_unpacked(b, n) {
     # nothing can be packed to less than 1/1032
     if n < 0 or n / 1032 > len(b) { return nil }
     z = mc_unpacker()
-    o = bytes(n + 274)
-    k = mc_unpack(z, b, o)
-    if get4(z, 8) != n { return nil }
-    # at the very end only the sign for the end may be missing
-    if k == 1 { k = _nothing_more(z, b) }
-    if k { return nil }
+    # one repetition more has room, so that one byte too many is noticed
+    o = bytes(n + 548)
+    if mc_unpack(z, b, o) != 0 or get8(z, 48) != n { return nil }
     return o[0 : n]
-}
-# After the last byte that has room: 0 if nothing follows but the end
-fn _nothing_more(z, b) {
-    o = bytes(548)
-    set4(z, 8, 0)
-    k = mc_unpack(z, b, o)
-    if get4(z, 8) { return 2 }
-    return k
 }
