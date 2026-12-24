@@ -1,0 +1,13 @@
+# For tests/pixels.py: runs one function over the points of two inputs. what: the function, more: a number for it
+fn main(what, d, s, more) {
+    o = join(d)
+    n = number(more)
+    if what == "over" { host(5, "mc_over", o, s) }
+    if what == "atop" { host(5, "mc_atop", o, s) }
+    if what == "out" { host(5, "mc_out", o, s) }
+    if what == "blend" { host(5, "mc_blend", o, s, n) }
+    if what == "dim" { host(5, "mc_dim", o, n) }
+    if what == "fade" { host(5, "mc_fade", o, s, n) }
+    if what == "mix" { host(5, "mc_mix", o, s[0 : len(d)], s[len(d) : len(s)]) }
+    put(o)
+}

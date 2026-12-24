@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Do the judges notice? Puts one mistake at a time into copies of the kernels. usage: faults.py CANARY HUMBOLDT"""
+import glob, os, shutil, subprocess, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__)); K = HERE + '/../kernels/'; CAN, HUM = map(os.path.abspath, sys.argv[1:3])
+F = [('2_blend.txt', 'x is rounded down', '    h = y >> 1\n    x += h\n    x = x / y', '    x = x / y'), ('2_blend.txt', 'burn: white is not looked at first', '    if b == 255 -> one\n', ''), ('2_blend.txt', 'soft light with a root everywhere is not this', '    x *= y\n    x *= 256\n', '    x *= y\n    x *= 255\n'),
+     ('2_blend.txt', 'green weighs 58', '    y *= 59\n', '    y *= 58\n'), ('2_blend.txt', 'light is never cut above', '    if v <= room -> fine\n', '    -> fine\n'), ('2_blend.txt', 'light is never cut below', '    if w >= 0 -> above\n', '    if w != 0 -> above\n'),
+     ('1_over.txt', 'dividing by 256', '    y = x >> 8\n    x += y\n    x = x >> 8\n    return x', '    x = x >> 8\n    return x'), ('1_over.txt', 'the opacity of the ground does not count', '    c *= b\n    p[1] = c\n    x = a * 255', '    c *= 255\n    p[1] = c\n    x = a * 255'), ('1_over.txt', 'red and blue are not rounded', '    x += y\n    x += 0x00800080\n    y = x >> 8\n    y &= k\n    x += y\n    x = x >> 8\n    x &= k\n    a = a >> 8\n    a &= 255\n    a *= t\n    b = b >> 8\n    b &= 255\n    b *= u\n    a += b\n    a += 128\n    b = a >> 8\n    a += b\n    a &= 0xff00\n    a |= x\n    a |= 0xff', '    x += y\n    y = x >> 8\n    y &= k\n    x += y\n    x = x >> 8\n    x &= k\n    a = a >> 8\n    a &= 255\n    a *= t\n    b = b >> 8\n    b &= 255\n    b *= u\n    a += b\n    a += 128\n    b = a >> 8\n    a += b\n    a &= 0xff00\n    a |= x\n    a |= 0xff'), ('1_over.txt', 'fade forgets to round', '    b += 32512\n', '')]
+seen = 0
+for f, name, a, b in F:
+    d = tempfile.mkdtemp(); [shutil.copy(x, d) for x in glob.glob(K + '*.txt')]; t = open(d + '/' + f).read(); assert t.count(a) == 1, (name, t.count(a)); open(d + '/' + f, 'w').write(t.replace(a, b))
+    r = subprocess.run([CAN, 'make', *sorted(glob.glob(d + '/*.txt')), '-o', d + '/m'], capture_output=True, text=True); assert not r.returncode, (name, r.stdout + r.stderr); subprocess.run([CAN, 'humboldt', d + '/m', HUM, '-o', d + '/h'], check=True, capture_output=True); os.chmod(d + '/h', 0o755)
+    r = subprocess.run([sys.executable, HERE + '/pixels.py', d + '/h'], capture_output=True, text=True); seen += r.returncode != 0; print('noticed    ' if r.returncode else 'NOT NOTICED', name, ' ', r.stdout.strip().split('\n')[-1], flush=True); shutil.rmtree(d)
+print(seen, 'of', len(F), 'noticed'); sys.exit(seen != len(F))

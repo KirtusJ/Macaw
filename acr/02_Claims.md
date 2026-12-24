@@ -14,6 +14,9 @@ Each will be judged on one frozen version, with the numbers in the record. Writt
 | M8 | **Work survives.** If it is stopped at any moment, at most one interval of the copy is gone, and a file that was saved is never damaged | stopped in the middle of strokes and of saving | a damaged file, or more lost |
 | M9 | **Its branding is its own.** Every picture of the brand comes out of Macaw from a text of commands that lies beside it, the same bytes each time | made again and compared | another tool in between |
 | M10 | Every function in Canary was accepted by the checker and always ends | the command, on the version in the file | one that was not. *This says nothing about right results: that is M1* |
+| M11 | **Taylor can work with it.** What somebody asks Tailorbird for becomes commands of Macaw, which are seen as they run and end in a picture that can be edited further. In Macaw she can be asked about the picture that is open. Nothing leaves the stall without the person's yes | the whole way in the system: a sentence, the commands, the picture, an edit by hand, the next sentence. With the stand-in for a model, and with wrong and hostile answers of it | a sentence that ends in a picture nobody can edit, a step that needs another tool, or one effect without a yes |
+
+M11 was added on the same day by Kirtus Justus, while the kernels were being written: "direct integration with Tailorbird application, not just integration but thriving".
 
 The 13: safe saving with a copy; copies in time and recovery; undo of at least 250 steps; a brush that follows; layers with opacity, blending and order; paste as a layer; circle, box and line with fill and edge; text that stays text; selections with adding and taking away; moving, scaling and turning by hand; adjustment layers; filters with a preview; one key back to PNG or JPEG.
 
