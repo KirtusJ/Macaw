@@ -1,0 +1,22 @@
+# For the judges: calls one function of kernels/ with a copy of d and what else there is, and writes d. how: letters for its inputs, d s t for the three
+# files, w a copy of s that it can change, 0 a number from the third
+fn main(what, d, s, more) {
+    o = join(d)
+    i = find(what, ' ', 0)
+    how = what[i + 1 : len(what)]
+    a = nil
+    b = nil
+    c = nil
+    if len(how) > 0 { a = one(how[0], o, s, more) }
+    if len(how) > 1 { b = one(how[1], o, s, more) }
+    if len(how) > 2 { c = one(how[2], o, s, more) }
+    host(5, what[0 : i], a, b, c)
+    put(o)
+}
+fn one(k, d, s, more) {
+    if k == 'd' { return d }
+    if k == 's' { return s }
+    if k == 'w' { return join(s) }
+    if k == 't' { return more }
+    return number(more)
+}
