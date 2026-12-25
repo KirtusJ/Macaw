@@ -1,0 +1,80 @@
+# For tests/files.py: does many small pieces of work in one run. A piece: what (1 byte), two numbers and a length of 4 bytes each, and so many bytes.
+# An answer: a length of 4 bytes, and the bytes. The first of them says whether it worked
+use pixels_in, pixels_out, zip
+fn main(b) {
+    at = 0
+    while at < len(b) {
+        n = get4(b, at + 9)
+        answer(b[at], b[at + 1 : at + 9], b[at + 13 : at + 13 + n])
+        at += 13 + n
+    }
+    return 0
+}
+fn answer(what, k, d) {
+    r = work(what, get4(k, 0), get4(k, 4), d)
+    h = bytes(4)
+    set4(h, 0, len(r))
+    put(h, r)
+}
+fn work(what, x, y, d) {
+    if what == 'r' { return picture(d, 1) }
+    if what == 'f' { return picture(d, 0) }
+    # points have to begin at a multiple of 4
+    if what == 'p' or what == 'j' or what == 'b' { d = join(d) }
+    if what == 'p' { return join("+", mc_png(d, x & 0xffff, x >> 16, y)) }
+    if what == 'j' { return join("+", mc_jpeg(d, x & 0xffff, x >> 16, y)) }
+    if what == 'b' { return join("+", mc_bmp(d, x & 0xffff, x >> 16)) }
+    if what == 'd' { return join("+", mc_packed(d)) }
+    if what == 'i' { r = mc_unpacked(d, x) if kind(r) == 0 { return "-" } return join("+", r) }
+    if what == 'l' { return join("+", mc_read_lost(d)) }
+    if what == 'z' { return unzipped(d) }
+    if what == 'w' { return zipped(d, x) }
+    return "-"
+}
+# all: with the points. Otherwise only the size, and whether all three functions agree
+fn picture(d, all) {
+    r = mc_read(d)
+    n = mc_read_size(d)
+    l = mc_read_lost(d)
+    if kind(r) == 2 { return join("-", r) }
+    h = bytes(9)
+    h[0] = '+'
+    if n != r[0] | r[1] << 32 or len(r[2]) != r[0] * r[1] * 4 { return "!the size that was told is another one" }
+    set4(h, 1, r[0])
+    set4(h, 5, r[1])
+    if all { return join(h, r[2]) }
+    return h
+}
+# d: x entries: whether packed (1 byte), length of the name, length of the data, name, data
+fn zipped(d, x) {
+    z = mc_zip()
+    at = 0
+    for i in 0 .. x {
+        n = get4(d, at + 1)
+        m = get4(d, at + 5)
+        mc_zip_put(z, d[at + 9 : at + 9 + n], d[at + 9 + n : at + 9 + n + m], d[at])
+        at += 9 + n + m
+    }
+    return join("+", mc_zip_end(z))
+}
+# All entries: length of the name, length of the data, name, data. 0xffffffff instead of a length: it cannot be had
+fn unzipped(d) {
+    l = mc_zip_names(d)
+    if kind(l) == 0 { return "-" }
+    p = list(len(l) + 1)
+    n = 1
+    for i in 0 .. len(l) { if i < 200 { p[i] = one(d, l[i]) n += len(p[i]) } }
+    o = bytes(n)
+    o[0] = '+'
+    n = 1
+    for i in 0 .. len(l) { if i < 200 { paste(o, n, p[i]) n += len(p[i]) } }
+    return o
+}
+fn one(d, name) {
+    r = mc_zip_get(d, name)
+    h = bytes(8)
+    set4(h, 0, len(name))
+    if kind(r) == 0 { set4(h, 4, 0xffffffff) return join(h, name) }
+    set4(h, 4, len(r))
+    return join(h, name, r)
+}

@@ -1,5 +1,5 @@
 # Pictures as files: PNG, JPEG and BMP. Knows nothing about files or windows: points in, bytes out.
-#   p: the points, 0xAARRGGBB, 4 bytes each, w in a row, h rows
+#   p: the points, 0xAARRGGBB, 4 bytes each, w in a row, h rows. If they are a part of other bytes, they have to begin at a multiple of 4
 #   mc_png(p, w, h, how)      how: bit 0: with opacity (without it, what is clear becomes white). From bit 8 on: how many points are on a metre, 0 if nobody knows
 #   mc_jpeg(p, w, h, q)       q: how good, 1 to 100. Points with opacity stand on white
 #   mc_bmp(p, w, h)           with opacity only if some point is not solid

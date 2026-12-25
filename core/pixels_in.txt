@@ -1,5 +1,7 @@
 # Pictures from files: PNG, JPEG, BMP, PPM, PGM and GIF. Knows nothing about files or windows: bytes in, points out.
 #   mc_read(b)    a list: width, height, points as 0xAARRGGBB, 4 bytes each. Or bytes: the reason why it cannot be read
+#   mc_read_size(b)    width | height << 32 as mc_read will give them, from the head alone. 0 if it is unknown or not allowed
+#   mc_read_lost(b)    what mc_read leaves out, as a short sentence. Empty bytes if that is nothing
 # Colours are taken as they are stored: gAMA, ICC and the like are not looked at. The turn that a camera notes in a JPEG (EXIF) is carried out.
 # Some of it began as lib/png.txt, lib/picture.txt and lib/jpeg.txt of Humboldt OS (MIT, Kirtus Justus)
 use packing
@@ -961,3 +963,158 @@ fn _turned(s) {
     for y in 0 .. s[_H] { _turned_row(p, _row(s, y), data_[0] + y * data_[2], data_[1]) }
 }
 fn _turned_row(p, o, from, a) { for x in 0 .. len(o) / 4 { set4(o, x * 4, get4(p, from * 4)) from += a } }
+
+# ---- The size, without reading the rest
+fn mc_read_size(b) {
+    if len(b) < 14 { return 0 }
+    k = get4b(b, 0)
+    if k == 0x89504e47 { if len(b) < 33 { return 0 } return _allowed(get4b(b, 16), get4b(b, 20)) }
+    if k >> 8 == 0xffd8ff { return _jpeg_size(b) }
+    if k >> 16 == 0x424d {
+        if len(b) < 26 { return 0 }
+        if get4(b, 14) == 12 { return _allowed(get2(b, 18), get2(b, 20)) }
+        h = signed(get4(b, 22), 32)
+        if h < 0 { h = -h }
+        return _allowed(signed(get4(b, 18), 32), h)
+    }
+    if k >> 16 == 0x5035 or k >> 16 == 0x5036 {
+        at = _word(b, 2)
+        w = _digits(b, at)
+        while at < len(b) { if b[at] < '0' or b[at] > '9' { break } at += 1 }
+        return _allowed(w, _digits(b, _word(b, at)))
+    }
+    if k == 0x47494638 { return _gif_size(b) }
+    return 0
+}
+fn _digits(b, at) { v = 0 while at < len(b) { c = b[at] - '0' if c < 0 or c > 9 or v > 99999 { break } v = v * 10 + c at += 1 } return v }
+fn _allowed(w, h) {
+    if w < 1 or h < 1 or w > MC_SIDE or h > MC_SIDE { return 0 }
+    if w * h > MC_POINTS { return 0 }
+    return w | h << 32
+}
+fn _jpeg_size(b) {
+    at = _jpeg_next(b, 2)
+    turn = 1
+    while at > 0 {
+        k = b[at]
+        n = get2b(b, at + 1)
+        if k == 0xda or at + 1 + n > len(b) or n < 2 { return 0 }
+        if k == 0xe1 { turn = _held(b[at + 3 : at + 1 + n]) }
+        if k > 0xbf and k < 0xc3 {
+            if n < 8 { return 0 }
+            if turn > 4 { return _allowed(get2b(b, at + 4), get2b(b, at + 6)) }
+            return _allowed(get2b(b, at + 6), get2b(b, at + 4))
+        }
+        at = _jpeg_next(b, at + 1 + n)
+    }
+    return 0
+}
+# Where the next mark with a length stands, behind its 0xff. 0 if there is none
+fn _jpeg_next(b, at) {
+    loop {
+        while at < len(b) { if b[at] == 0xff { break } at += 1 }
+        while at < len(b) { if b[at] != 0xff { break } at += 1 }
+        if at + 3 > len(b) { return 0 }
+        k = b[at]
+        if k == 0xd9 { return 0 }
+        if not (k == 0 or k == 1 or k > 0xcf and k < 0xd9) { return at }
+        at += 1
+    }
+}
+# Where the next picture in it begins, or 0
+fn _gif_next(b, at) {
+    while at < len(b) {
+        if b[at] == 0x2c { if at + 11 > len(b) { return 0 } return at }
+        if b[at] != 0x21 { return 0 }
+        at = _gif_skip(b, at + 2)
+    }
+    return 0
+}
+fn _gif_first(b) { at = 13 if b[10] & 128 { at += 3 << (b[10] & 7) + 1 } return _gif_next(b, at) }
+fn _gif_size(b) {
+    at = _gif_first(b)
+    if at == 0 { return 0 }
+    return _allowed(_larger(get2(b, 6), get2(b, at + 1) + get2(b, at + 5)), _larger(get2(b, 8), get2(b, at + 3) + get2(b, at + 7)))
+}
+
+# ---- What is lost
+const _DEEP = 1
+const _PROFILE = 2
+const _GAMMA = 4
+const _ONLY = 8
+data _LOST = "16 bits for each colour became 8\0its colour profile is not looked at\0its own brightness curve (gamma) is not looked at\0only the first of its pictures was read\0"
+fn mc_read_lost(b) {
+    k = 0
+    if len(b) > 13 { k = get4b(b, 0) }
+    v = 0
+    if k == 0x89504e47 and len(b) > 33 { v = _png_lost(b) }
+    if k >> 8 == 0xffd8ff { v = _jpeg_lost(b) }
+    if k >> 16 == 0x5035 or k >> 16 == 0x5036 {
+        at = 2
+        for i in 0 .. 2 { at = _word(b, at) while at < len(b) { if b[at] < '0' or b[at] > '9' { break } at += 1 } }
+        v = _digits(b, _word(b, at)) > 255
+    }
+    if k == 0x47494638 {
+        at = _gif_first(b)
+        if at { n = 0 if b[at + 9] & 128 { n = 3 << (b[at + 9] & 7) + 1 } if _gif_next(b, _gif_skip(b, at + 11 + n)) { v = _ONLY } }
+    }
+    o = ""
+    at = 0
+    for i in 0 .. 4 {
+        e = find(_LOST, 0, at)
+        if v >> i & 1 { if len(o) { o = join(o, ", ", _LOST[at : e]) } else { o = _LOST[at : e] } }
+        at = e + 1
+    }
+    return o
+}
+fn _png_lost(b) {
+    v = b[24] == 16
+    at = 8
+    known = 0
+    while at + 12 <= len(b) {
+        n = get4b(b, at)
+        k = get4b(b, at + 4)
+        if n > len(b) - at - 12 or k == 0x49444154 { break }
+        if k == 0x73524742 { known = 1 }
+        if k == 0x69434350 { if not _png_srgb(b[at + 8 : at + 8 + n]) { v = v | _PROFILE } known = 1 }
+        if k == 0x67414d41 and n == 4 { if get4b(b, at + 8) != 45455 { v = v | _GAMMA } }
+        # an animation
+        if k == 0x6163544c { v = v | _ONLY }
+        at += 12 + n
+    }
+    # the name of a colour space counts more than the curve alone
+    if known { v = v & 0xffff ^ v & _GAMMA }
+    return v
+}
+# Is the packed profile the one of sRGB?
+fn _png_srgb(p) {
+    at = find(p, 0, 0)
+    if _says_srgb(p[0 : at]) { return 1 }
+    if at + 4 > len(p) { return 0 }
+    o = bytes(65536)
+    z = mc_unpacker()
+    mc_unpack(z, p[at + 4 : len(p)], o)
+    return _says_srgb(o[0 : mc_unpacked_to(z)])
+}
+# The name as plain text, or with two bytes for each letter
+fn _says_srgb(p) {
+    at = find(p, 's', 0)
+    while at + 4 <= len(p) {
+        if get4(p, at) == 0x42475273 { return 1 }
+        if at + 7 <= len(p) { if get4(p, at) == 0x00520073 and get2(p, at + 4) == 0x0047 and p[at + 6] == 'B' { return 1 } }
+        at = find(p, 's', at + 1)
+    }
+    return 0
+}
+fn _jpeg_lost(b) {
+    at = _jpeg_next(b, 2)
+    while at > 0 {
+        n = get2b(b, at + 1)
+        if b[at] == 0xda or at + 1 + n > len(b) or n < 2 { return 0 }
+        # ICC_
+        if b[at] == 0xe2 and n > 16 { if get4b(b, at + 3) == 0x4943435f { return _PROFILE * _not(_says_srgb(b[at + 17 : at + 1 + n])) } }
+        at = _jpeg_next(b, at + 1 + n)
+    }
+    return 0
+}
+fn _not(x) { return x == 0 }
