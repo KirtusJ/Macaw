@@ -27,6 +27,7 @@ fn work(what, x, y, d) {
     if what == 'd' { return join("+", mc_packed(d)) }
     if what == 'i' { r = mc_unpacked(d, x) if kind(r) == 0 { return "-" } return join("+", r) }
     if what == 'l' { return join("+", mc_read_lost(d)) }
+    if what == 'h' { return join("+", mc_lengths(d, len(d) / 4, x)) }
     if what == 'z' { return unzipped(d) }
     if what == 'w' { return zipped(d, x) }
     return "-"
