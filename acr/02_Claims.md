@@ -18,7 +18,7 @@ Each will be judged on one frozen version, with the numbers in the record. Writt
 
 M11 was added on the same day by Kirtus Justus, while the kernels were being written: "direct integration with Tailorbird application, not just integration but thriving".
 
-The 13: safe saving with a copy; copies in time and recovery; undo of at least 250 steps; a brush that follows; layers with opacity, blending and order; paste as a layer; circle, box and line with fill and edge; text that stays text; selections with adding and taking away; moving, scaling and turning by hand; adjustment layers; filters with a preview; one key back to PNG or JPEG.
+The 13: safe saving with a copy; copies in time and recovery; undo of as many steps as there is room for (narrowed on 25 December after an outside review: it said at least 250, and large layers do not leave room for that); a brush that follows; layers with opacity, blending and order; paste as a layer; circle, box and line with fill and edge; text that stays text; selections with adding and taking away; moving, scaling and turning by hand; adjustment layers; filters with a preview; one key back to PNG or JPEG.
 
 **What I expect.** M1 and M2 to hold, because integers make them decidable. M5 to be the hardest, and to fail at first. M6 to show things that work and are awkward.
 
