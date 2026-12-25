@@ -71,6 +71,12 @@ for mode in (0, 1):
         x -= 32768; y -= 32768; a, b = F(x & 65535, 65536), F(y & 65535, 65536); X, Y = x >> 16, y >> 16
         w.append(mixed([((1 - a) * (1 - b), at(X, Y)), (a * (1 - b), at(X + 1, Y)), ((1 - a) * b, at(X, Y + 1)), (a * b, at(X + 1, Y + 1))]))
     close('moved, ' + ('the nearest', 'between four')[mode], u8(call('mc_moved', 'dst', bytes(n * 4), q, I(50, 40, u, v, du, dv, mode, 0)), n, 4), np.array(w), mode)
+# many points become one by their light: IEC 61966-2-1 in Python's own numbers. One step is allowed where the exact value lies within a thousandth of a border
+def lin(c): c /= 255; return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+def num(x): return 255 * (x * 12.92 if x <= .0031308 else 1.055 * x ** (1 / 2.4) - .055)
+def lighted(l):
+    al = sum(w * int(c[3]) for w, c in l); tot = sum(w for w, c in l)
+    return [int(num(sum(w * int(c[3]) * lin(int(c[i])) for w, c in l) / al) + .5) for i in range(3)] + [half(F(al, tot))] if al else [0] * 4
 w = []
 for i in range(17):
     x0, x1 = 130 + i * 740, 130 + (i + 1) * 740; l = []
@@ -78,8 +84,13 @@ for i in range(17):
         for Y in range(40):
             k = max(0, min(x1, X * 256 + 256) - max(x0, X * 256)) * max(0, min(2000, Y * 256 + 256) - max(700, Y * 256))
             if k: l.append((k, im[Y, X]))
-    w.append(mixed(l))
-close('smaller', u8(call('mc_smaller', 'dst', bytes(17 * 4), q, np.array([50, 40, 700, 2000, 130, 740, 0, 0], 'u8')), 17, 4), np.array(w))
+    w.append(lighted(l))
+close('smaller, in light', u8(call('mc_smaller', 'dst', bytes(17 * 4), q, np.array([50, 40, 700, 2000, 130, 740, 0, 0], 'u8')), 17, 4), np.array(w))
+
+# black and white lines, one point each, are half of the light: 188 and not 128. One very large picture into one point
+g = np.zeros((64, 64, 4), 'u1'); g[..., 3] = 255; g[:, ::2, :3] = 255; close('lines become 188', u8(call('mc_smaller', 'dst', bytes(32 * 4), g, np.array([64, 64, 0, 512, 0, 512, 0, 0], 'u8')), 32, 4), np.array([[188, 188, 188, 255]] * 32))
+g = np.zeros((1000, 2000, 4), 'u1'); g[..., 3] = 255; g[::2, :, 1] = 255; close('two million points become one', u8(call('mc_smaller', 'dst', bytes(4), g, np.array([2000, 1000, 0, 256000, 0, 512000, 0, 0], 'u8')), 1, 4), np.array([[0, 188, 0, 255]]))
+g = np.zeros((1, 256, 4), 'u1'); g[..., 3] = 255; g[0, :, :3] = np.arange(256)[:, None]; close('each number comes back from light', u8(call('mc_smaller', 'dst', bytes(1024), g, np.array([256, 1, 0, 256, 0, 256, 0, 0], 'u8')), 256, 4), g[0])
 
 # ---- Colours
 q = pic(40, 100, True); q[:5, :, :] = q[:5, :, :1]; q[..., 3] = 255
