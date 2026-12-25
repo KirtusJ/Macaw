@@ -1,0 +1,4 @@
+open rocket.png
+select path "M 300 40 L 380 40 L 380 400 L 300 400 Z"
+mend
+select none

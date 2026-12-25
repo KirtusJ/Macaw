@@ -106,7 +106,7 @@ fn mc_colour(w) {
 fn mc_next_colour(r, other) { at = r[1] c = mc_colour(mc_word(r)) if c < 0 { r[1] = at return other } return c }
 
 # ---- The words. Others that mean the same stand in the second list, each with the first
-data MC_VERBS = "new\0open\0place\0save\0layer\0select\0colour\0ground\0pen\0brush\0draw\0set\0stroke\0erase\0clone\0fill\0clear\0bucket\0ramp\0box\0oval\0circle\0line\0smooth\0shape\0path\0text\0words\0move\0turn\0stretch\0mirror\0crop\0frame\0size\0trim\0blur\0sharpen\0grain\0squares\0edges\0raised\0drawn\0soften\0shadow\0outline\0enamel\0invert\0grey\0light\0hue\0levels\0curve\0steps\0border\0tone\0warm\0adjust\0undo\0redo\0opacity\0way\0info\0font\0"
+data MC_VERBS = "new\0open\0place\0save\0layer\0select\0colour\0ground\0pen\0brush\0draw\0set\0stroke\0erase\0clone\0fill\0clear\0bucket\0ramp\0box\0oval\0circle\0line\0smooth\0shape\0path\0text\0words\0move\0turn\0stretch\0mirror\0crop\0frame\0size\0trim\0blur\0sharpen\0grain\0squares\0edges\0raised\0drawn\0soften\0shadow\0outline\0enamel\0mend\0heal\0invert\0grey\0light\0hue\0levels\0curve\0steps\0border\0tone\0warm\0adjust\0undo\0redo\0opacity\0way\0info\0font\0"
 const V_NEW = 0
 const V_OPEN = 1
 const V_PLACE = 2
@@ -154,23 +154,25 @@ const V_SOFTEN = 43
 const V_SHADOW = 44
 const V_OUTLINE = 45
 const V_ENAMEL = 46
-const V_INVERT = 47
-const V_GREY = 48
-const V_LIGHT = 49
-const V_HUE = 50
-const V_LEVELS = 51
-const V_CURVE = 52
-const V_STEPS = 53
-const V_BORDER = 54
-const V_TONE = 55
-const V_WARM = 56
-const V_ADJUST = 57
-const V_UNDO = 58
-const V_REDO = 59
-const V_OPACITY = 60
-const V_WAY = 61
-const V_INFO = 62
-const V_FONT = 63
+const V_MEND = 47
+const V_HEAL = 48
+const V_INVERT = 49
+const V_GREY = 50
+const V_LIGHT = 51
+const V_HUE = 52
+const V_LEVELS = 53
+const V_CURVE = 54
+const V_STEPS = 55
+const V_BORDER = 56
+const V_TONE = 57
+const V_WARM = 58
+const V_ADJUST = 59
+const V_UNDO = 60
+const V_REDO = 61
+const V_OPACITY = 62
+const V_WAY = 63
+const V_INFO = 64
+const V_FONT = 65
 data MC_SAME = "color\0colour\0background\0ground\0rect\0box\0rectangle\0box\0ellipse\0oval\0polygon\0shape\0star\0shape\0gradient\0ramp\0rotate\0turn\0scale\0stretch\0flip\0mirror\0canvas\0frame\0resize\0size\0noise\0grain\0pixelate\0squares\0emboss\0raised\0desaturate\0grey\0gray\0grey\0brightness\0light\0posterize\0steps\0threshold\0border\0duotone\0tone\0blend\0way\0export\0save\0eraser\0erase\0paint\0stroke\0"
 fn mc_verb(w) {
     k = mc_which(MC_VERBS, w)
@@ -199,7 +201,7 @@ fn mc_do(m, l) {
     if k <= V_PATH { return mc_do_shape(m, r, k) }
     if k <= V_WORDS { return mc_do_text(m, r, k) }
     if k <= V_TRIM { return mc_do_move(m, r, k) }
-    if k <= V_ENAMEL { return mc_do_filter(m, r, k) }
+    if k <= V_HEAL { return mc_do_filter(m, r, k) }
     if k <= V_WARM { p = bytes(64) if not mc_adjust_read(m, r, k, p) { return 0 } return mc_adjust_once(m, p, "Colours") }
     return mc_do_rest(m, r, k)
 }

@@ -1,0 +1,1203 @@
+# Something is taken out of a picture, and what was behind it is made up from the rest. After Wexler, Shechtman and Irani (Space-Time Completion of Video, 2007)
+# and PatchMatch of Barnes, Shechtman, Finkelstein and Goldman (2009): every square of 8 x 8 points that touches the hole looks for the square outside that is most
+# like it, and then each point of the hole gets the mean of what all squares over it say, again and again, from a small picture to the large one. The last time
+# only the best square speaks, or everything would get soft (Newson and others, 2014).
+#
+# w holds four fields of N numbers, one behind the other: 0 the points; 1 what they are: 1 it is in the hole, 2 a square that begins here touches the hole, 4 one that
+# begins here can be a pattern, 8 nothing is known here and it is no hole; from bit 8 on how far inside the hole it lies; 2 for squares that touch the hole:
+# where their pattern begins; 3 how much both differ, and at last where each point of the hole comes from.
+# p: 0 how wide the field is, 1 how high, 2 N, 3 and 4 the first point to even out and the one behind the last, 5 1: backwards, 6 how far to look, 7 chance,
+# 8 a sum, 9 how many, 10 what counts as very different, 11 1: only the best square speaks
+
+# exp(-x * x / 512), x of 0 to 63: how much a square counts that differs by x sixteenths
+table mc_bell: u32 =
+    65535 65407 65025 64393 63519 62412 61085 59554 57834 55946 53908 51741 49468 47111 44691 42230
+    39749 37268 34805 32379 30004 27695 25464 23322 21276 19334 17501 15780 14173 12680 11300 10031
+    8869 7812 6854 5989 5214 4521 3905 3360 2879 2458 2090 1770 1494 1255 1051 876
+    728 602 496 408 333 272 220 178 143 115 92 73 58 46 36 28
+# 1.3 to the power of -x: how much one counts that lies x points inside the hole
+table mc_inside: u32 =
+    65536 50412 38779 29830 22946 17651 13578 10444 8034 6180 4754 3657 2813 2164 1664 1280
+    985 758 583 448 345 265 204 157 121 93 71 55 42 33 25 19
+    15 11 9 7 5 4 3 2 2 1 1 1 1 1 1 1
+# w of colour c comes to the others
+fn mc_tell(q: write u64[8], c, w)
+    x = c & 255
+    x *= w
+    y = q[0]
+    y += x
+    q[0] = y
+    x = c >> 8
+    x &= 255
+    x *= w
+    y = q[1]
+    y += x
+    q[1] = y
+    x = c >> 16
+    x &= 255
+    x *= w
+    y = q[2]
+    y += x
+    q[2] = y
+    y = q[3]
+    y += w
+    q[3] = y
+    return
+fn mc_mean(q: read u64[8]) -> u64
+    w = q[3]
+    if w == 0 -> none
+    h = w >> 1
+    x = q[0]
+    x += h
+    x = x / w
+    x &= 255
+    r = x
+    x = q[1]
+    x += h
+    x = x / w
+    x &= 255
+    x = x << 8
+    r |= x
+    x = q[2]
+    x += h
+    x = x / w
+    x &= 255
+    x = x << 16
+    r |= x
+    return r
+  link none
+    return 0
+# How much 4 points from a on differ from 4 points from b on: the sum over their 16 bytes
+fn mc_four_far(w: read u32[n], n, a, b) -> u64
+    if n < 4 -> no
+    e = n - 4
+    if a > e -> no
+    if b > e -> no
+    x: u8x16 = w[a]
+    y: u8x16 = w[b]
+    e = 256
+    one: u16x8 = splat e
+    e = 255
+    low_: u16x8 = splat e
+    # each byte in a lane of 16 bits: 256 + a - b. If the 9th bit is missing b was larger, and the lane is turned round
+    c: u16x8 = low x
+    d: u16x8 = low y
+    c = c + one
+    c = c - d
+    m: u16x8 = c & one
+    z: u16x8 = 0
+    m = m == z
+    c = c & low_
+    d = m & low_
+    c = c ^ d
+    c = c - m
+    s: u16x8 = c
+    c = high x
+    d = high y
+    c = c + one
+    c = c - d
+    m = c & one
+    m = m == z
+    c = c & low_
+    d = m & low_
+    c = c ^ d
+    c = c - m
+    s = s + c
+    # two lanes of at most 255 together need 9 bits, so low and high bytes are added apart
+    c = s & low_
+    v: u8x16 = c
+    r = total v
+    s = s & one
+    s = s == one
+    s = s & low_
+    v: u8x16 = s
+    e = total v
+    e += r
+    e2 = e
+    return e2
+  link no
+    return 0xffffff
+# How much the squares at a and b differ. ab: a | b << 32. It stops when it is not below `best` any more
+fn mc_patch_far(w: read u32[n], n, ab, wide, best) -> u64
+    q: local u64[2]
+    q[0] = ab
+    q[1] = 0
+    k = 0
+  link row
+    x = q[0]
+    a = x & 0xffffffff
+    b = x >> 32
+    x = mc_four_far(w, n, a, b)
+    y = q[1]
+    x += y
+    q[1] = x
+    x = q[0]
+    a = x & 0xffffffff
+    b = x >> 32
+    a += 4
+    b += 4
+    x = mc_four_far(w, n, a, b)
+    y = q[1]
+    x += y
+    if x >= best -> no
+    q[1] = x
+    # both go on to the next row
+    x = q[0]
+    x += wide
+    y = wide << 32
+    x += y
+    q[0] = x
+    k += 1
+    if k < 8 -> row
+    x = q[1]
+    return x
+  link no
+    return 0xffffffff
+
+# Is c a better pattern for the square t? Then it is taken
+fn mc_try(w: write u32[n], n, p: read u64[16], t, c)
+    q: local u64[4]
+    s = p[2]
+    if c >= s -> done
+    if t >= s -> done
+    i = s + c
+    if i >= n -> done
+    x: u64 = w[i]
+    x &= 4
+    if x == 0 -> done
+    i = s * 3
+    i += t
+    if i >= n -> done
+    b: u64 = w[i]
+    q[0] = t
+    q[1] = c
+    q[2] = i
+    x = c << 32
+    x += t
+    y = p[0]
+    x = mc_patch_far(w, n, x, y, b)
+    i = q[2]
+    if i >= n -> done
+    b: u64 = w[i]
+    if x >= b -> done
+    w[i] = x
+    s = p[2]
+    i = s * 2
+    t = q[0]
+    i += t
+    if i >= n -> done
+    c = q[1]
+    w[i] = c
+  link done
+    return
+# The next chance (xorshift64*, Vigna 2014)
+fn mc_dice(p: write u64[16]) -> u64
+    x = p[7]
+    y = x >> 12
+    x ^= y
+    y = x << 25
+    x ^= y
+    y = x >> 27
+    x ^= y
+    p[7] = x
+    x *= 2685821657736338717
+    x = x >> 16
+    return x
+# What pattern the square at i has, and the place `by` further. n if it has none
+fn mc_beside(w: read u32[n], n, s, i, by) -> u64
+    if i >= s -> no
+    x = s + i
+    if x >= n -> no
+    y: u64 = w[x]
+    y &= 2
+    if y == 0 -> no
+    x = s * 2
+    x += i
+    if x >= n -> no
+    y: u64 = w[x]
+    y += by
+    return y
+  link no
+    return n
+# One square looks for something better: where its neighbours found theirs, and then by chance, first far away and then nearer
+fn mc_search(w: write u32[n], n, p: write u64[16], t)
+    q: local u64[2]
+    s = p[2]
+    y = p[5]
+    if y != 0 -> back
+    i = t - 1
+    c = mc_beside(w, n, s, i, 1)
+    mc_try(w, n, p, t, c)
+    s = p[2]
+    y = p[0]
+    i = t - y
+    c = mc_beside(w, n, s, i, y)
+    mc_try(w, n, p, t, c)
+    -> chance
+  link back
+    i = t + 1
+    y = 0 - 1
+    c = mc_beside(w, n, s, i, y)
+    mc_try(w, n, p, t, c)
+    s = p[2]
+    y = p[0]
+    i = t + y
+    y = 0 - y
+    c = mc_beside(w, n, s, i, y)
+    mc_try(w, n, p, t, c)
+  link chance
+    y = p[6]
+    q[1] = y
+    k = 0
+  link more
+    y = q[1]
+    if y == 0 -> done
+    s = p[2]
+    c = mc_beside(w, n, s, t, 0)
+    y = p[2]
+    if c >= y -> done
+    q[0] = c
+    x = mc_dice(p)
+    r = q[1]
+    r &= 0xffffff
+    a = r << 1
+    a += 1
+    y = x & 0xffff
+    y *= a
+    y = y >> 16
+    x = x >> 16
+    x &= 0xffff
+    x *= a
+    x = x >> 16
+    x -= r
+    a = p[0]
+    x *= a
+    c = q[0]
+    c += x
+    c += y
+    c -= r
+    mc_try(w, n, p, t, c)
+    y = q[1]
+    y = y >> 1
+    q[1] = y
+    k += 1
+    if k < 24 -> more
+  link done
+    return
+# All squares that touch the hole, once, forward or backwards
+fn mc_match(w: write u32[n], n, p: write u64[16])
+    q: local u64[2]
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    t = k
+    y = p[5]
+    if y == 0 -> have
+    t = s - k
+    t -= 1
+  link have
+    i = s + t
+    if i >= n -> next
+    x: u64 = w[i]
+    x &= 2
+    if x == 0 -> next
+    mc_search(w, n, p, t)
+  link next
+    k += 1
+    -> more
+  link done
+    return
+# How much square t and its pattern differ now. If it has none it gets one by chance
+fn mc_rate(w: write u32[n], n, p: write u64[16], t) -> u64
+    s = p[2]
+    i = s * 3
+    i += t
+    if i >= n -> no
+    w[i] = 0xffffffff
+    i = s * 2
+    i += t
+    if i >= n -> no
+    c: u64 = w[i]
+    mc_try(w, n, p, t, c)
+    k = 0
+  link more
+    s = p[2]
+    i = s * 3
+    i += t
+    if i >= n -> no
+    x: u64 = w[i]
+    if x != 0xffffffff -> yes
+    if k >= 200 -> no
+    k += 1
+    x = mc_dice(p)
+    x &= 0xffffffff
+    s = p[2]
+    s &= 0xffffffff
+    x *= s
+    x = x >> 32
+    mc_try(w, n, p, t, x)
+    -> more
+  link yes
+    return x
+  link no
+    return 0xffffffff
+
+# After the points changed: how much each square and its pattern differ now, and p[8], p[9]: the sum of it, and of how many. Squares without a pattern get one by chance
+fn mc_rated(w: write u32[n], n, p: write u64[16])
+    q: local u64[2]
+    p[8] = 0
+    p[9] = 0
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    i = s + k
+    if i >= n -> done
+    x: u64 = w[i]
+    x &= 2
+    if x == 0 -> next
+    x = mc_rate(w, n, p, k)
+    if x >= 0xffffff -> next
+    y = p[8]
+    y += x
+    p[8] = y
+    y = p[9]
+    y += 1
+    p[9] = y
+  link next
+    k += 1
+    -> more
+  link done
+    return
+# What square k says about the point that lies y rows and x columns in it (yx: x | y << 8): its colour in q[4], and how much that counts
+fn mc_voice(w: read u32[n], n, p: read u64[16], k, q: write u64[8]) -> u64
+    s = p[2]
+    if k >= s -> no
+    i = s + k
+    if i >= n -> no
+    a: u64 = w[i]
+    x = a & 2
+    if x == 0 -> no
+    i = s * 2
+    i += k
+    if i >= n -> no
+    c: u64 = w[i]
+    x = q[5]
+    c += x
+    if c >= s -> no
+    if c >= n -> no
+    x: u64 = w[c]
+    q[4] = x
+    i = s * 3
+    i += k
+    if i >= n -> no
+    x: u64 = w[i]
+    # how much they differ, in sixteenths of what is very different
+    x = x << 4
+    y = p[10]
+    y |= 1
+    if y == 0 -> no
+    x = x / y
+    x = x if x < 63 else 63
+    t = mc_bell
+    x: u64 = t[x]
+    # the farther inside the hole, the less it counts
+    a = a >> 8
+    a = a if a < 47 else 47
+    t = mc_inside
+    a: u64 = t[a]
+    x *= a
+    x = x >> 12
+    x += 1
+    return x
+  link no
+    return 0
+# Point t of the hole becomes the mean of all voices, or what the best of them says
+fn mc_told(w: write u32[n], n, p: read u64[16], t)
+    q: local u64[8]
+    q[0] = 0
+    q[1] = 0
+    q[2] = 0
+    q[3] = 0
+    q[6] = 0
+    j = 0
+  link more
+    y = j >> 3
+    x = p[0]
+    y *= x
+    x = j & 7
+    y += x
+    q[5] = y
+    k = t - y
+    if k > t -> next
+    x = mc_voice(w, n, p, k, q)
+    if x == 0 -> next
+    y = p[11]
+    if y != 0 -> best
+    c = q[4]
+    mc_tell(q, c, x)
+    -> next
+  link best
+    y = q[3]
+    if x <= y -> next
+    q[3] = x
+    y = q[4]
+    q[6] = y
+    y = q[5]
+    q[7] = y
+  link next
+    j += 1
+    if j < 64 -> more
+    y = q[3]
+    if y == 0 -> done
+    x = p[11]
+    if x != 0 -> only
+    x = mc_mean(q)
+    -> put
+  link only
+    # which place this is from
+    s = p[2]
+    x = q[7]
+    k = t - x
+    i = s * 2
+    i += k
+    if i >= n -> done
+    c: u64 = w[i]
+    c += x
+    i = s * 3
+    i += t
+    if i >= n -> done
+    w[i] = c
+    x = q[6]
+  link put
+    x |= 0xff000000
+    if t >= n -> done
+    w[t] = x
+  link done
+    return
+# Backwards: a point asks only squares that begin before it, so the last vote can write where a point comes from over what is not needed any more
+fn mc_vote(w: write u32[n], n, p: read u64[16])
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    if s > n -> done
+    t = s - k
+    t -= 1
+    i = s + t
+    if i >= n -> next
+    x: u64 = w[i]
+    x &= 1
+    if x == 0 -> next
+    mc_told(w, n, p, t)
+  link next
+    k += 1
+    -> more
+  link done
+    return
+
+# ---- Getting ready. What each number in field 1 means stands above: here 1 and 8 are given, and 2 and 4 follow from them. Field 3 is used for sums on the way
+# Sums over everything above and on the left: holes, and what is unknown << 16 would not fit, so there are two rounds. what: 1 counts holes only, 9 counts both
+fn mc_sums(w: write u32[n], n, p: read u64[16], what)
+    q: local u64[2]
+    q[0] = 0
+    k = 0
+    x = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    i = s + k
+    if i >= n -> done
+    a: u64 = w[i]
+    a &= what
+    a = 1 if a != 0 else 0
+    # a row begins
+    y = p[0]
+    if x < y -> same
+    x = 0
+    q[0] = 0
+  link same
+    x += 1
+    c = q[0]
+    c += a
+    q[0] = c
+    # and what stands above
+    if k < y -> put
+    i = s * 3
+    i += k
+    i -= y
+    if i >= n -> done
+    a: u64 = w[i]
+    c += a
+  link put
+    i = s * 3
+    i += k
+    if i >= n -> done
+    w[i] = c
+    k += 1
+    -> more
+  link done
+    return
+fn mc_sum_at(w: read u32[n], n, s, i) -> u64
+    if i >= s -> no
+    x = s * 3
+    x += i
+    if x >= n -> no
+    y: u64 = w[x]
+    return y
+  link no
+    return 0
+# How many there are in the square at t: x is its column, and t lies in the first row if t < wide
+fn mc_square_sum(w: read u32[n], n, s, tx, wide) -> u64
+    q: local u64[1]
+    t = tx & 0xffffffff
+    i = wide * 7
+    i += t
+    i += 7
+    y = mc_sum_at(w, n, s, i)
+    q[0] = y
+    t = tx & 0xffffffff
+    if t < wide -> noup
+    i = t - wide
+    i += 7
+    y = mc_sum_at(w, n, s, i)
+    a = q[0]
+    a -= y
+    q[0] = a
+    x = tx >> 32
+    if x == 0 -> done
+    i = tx & 0xffffffff
+    i -= wide
+    i -= 1
+    y = mc_sum_at(w, n, s, i)
+    a = q[0]
+    a += y
+    q[0] = a
+  link noup
+    x = tx >> 32
+    if x == 0 -> done
+    i = wide * 7
+    x = tx & 0xffffffff
+    i += x
+    i -= 1
+    y = mc_sum_at(w, n, s, i)
+    a = q[0]
+    a -= y
+    q[0] = a
+  link done
+    a = q[0]
+    return a
+# Marks the squares: bit 2 where a hole is in it (how 2), bit 4 where nothing is missing (how 4), after mc_sums. Returns how many
+fn mc_squares_marked(w: write u32[n], n, p: write u64[16], how) -> u64
+    q: local u64[2]
+    q[0] = 0
+    q[1] = 0
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    # the column
+    x = q[0]
+    y = p[0]
+    if x < y -> same
+    x = 0
+  link same
+    c = x + 1
+    q[0] = c
+    c = x + 8
+    if c > y -> next
+    c = y * 7
+    c += k
+    c += 7
+    if c >= s -> done
+    x = x << 32
+    x += k
+    c = mc_square_sum(w, n, s, x, y)
+    if how == 2 -> holes
+    if c != 0 -> next
+    -> mark
+  link holes
+    if c == 0 -> next
+  link mark
+    s = p[2]
+    i = s + k
+    if i >= n -> done
+    a: u64 = w[i]
+    a |= how
+    w[i] = a
+    y = q[1]
+    y += 1
+    q[1] = y
+  link next
+    k += 1
+    -> more
+  link done
+    y = q[1]
+    return y
+# Has the point i been reached before layer p[12]? Then its colour comes to the others
+fn mc_reached(w: read u32[n], n, p: read u64[16], i, q: write u64[8])
+    s = p[2]
+    if i >= s -> no
+    if i >= n -> no
+    x = s + i
+    if x >= n -> no
+    a: u64 = w[x]
+    x = a & 8
+    if x != 0 -> no
+    x = a & 1
+    if x == 0 -> yes
+    x = a >> 8
+    if x == 0 -> no
+    y = p[12]
+    if x >= y -> no
+  link yes
+    c: u64 = w[i]
+    mc_tell(q, c, 1)
+  link no
+    return
+fn mc_onion_one(w: write u32[n], n, p: read u64[16], k, q: write u64[8]) -> u64
+    q[0] = 0
+    q[1] = 0
+    q[2] = 0
+    q[3] = 0
+    i = k - 1
+    mc_reached(w, n, p, i, q)
+    i = k + 1
+    mc_reached(w, n, p, i, q)
+    x = p[0]
+    i = k - x
+    mc_reached(w, n, p, i, q)
+    x = p[0]
+    i = k + x
+    mc_reached(w, n, p, i, q)
+    x = q[3]
+    if x == 0 -> no
+    s = p[2]
+    i = s + k
+    if i >= n -> no
+    a: u64 = w[i]
+    x = p[12]
+    x = x << 8
+    a |= x
+    w[i] = a
+    x = p[13]
+    if x == 0 -> yes
+    x = mc_mean(q)
+    x |= 0xff000000
+    if k >= n -> no
+    w[k] = x
+  link yes
+    return 1
+  link no
+    return 0
+# One layer more of the hole, from outside: points of it that have a neighbour that is known or was reached before `layer`. paint 1: they get the mean of these.
+# Returns how many
+fn mc_onion(w: write u32[n], n, p: write u64[16]) -> u64
+    q: local u64[8]
+    q[7] = 0
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    i = s + k
+    if i >= n -> done
+    a: u64 = w[i]
+    x = a & 1
+    if x == 0 -> next
+    x = a >> 8
+    if x != 0 -> next
+    x = mc_onion_one(w, n, p, k, q)
+    if x == 0 -> next
+    y = q[7]
+    y += 1
+    q[7] = y
+  link next
+    k += 1
+    -> more
+  link done
+    y = q[7]
+    return y
+
+# ---- No seams. Pieces from places that are a little lighter or darker leave steps where they meet. So of each piece only the slopes count, how much a point differs
+# from the one beside it where it comes from, and the colours are those that have these slopes and fit what stands around the hole (Perez, Gangnet and Blake, Poisson
+# Image Editing, 2003). One colour at a time. Two more fields: 4 the colour in 1/65536, 256 too much, and 5 what the slopes add up to, with a bit for each side that
+# does not count (1 left, 2 right, 4 above, 8 below). ch: 0, 8 or 16.
+
+# How much a point at c is lighter than the one `by` further, plus 256. 0: nobody knows
+fn mc_step_down(w: read u32[n], n, p: read u64[16], c, by, ch) -> u64
+    q: local u64[1]
+    s = p[2]
+    if c >= s -> no
+    if c >= n -> no
+    # `by` can be less than 0. Out of memory it is any number, and is compared as one
+    e = c + by
+    q[0] = e
+    e = q[0]
+    if e >= s -> no
+    if e >= n -> no
+    # not from the end of one row to the beginning of the next
+    y = p[0]
+    if y == 0 -> no
+    a = c / y
+    b = e / y
+    if a == b -> row
+    a = by + 1
+    if a <= 2 -> no
+  link row
+    i = s + e
+    if i >= n -> no
+    a: u64 = w[i]
+    a &= 9
+    if a != 0 -> no
+    a: u64 = w[c]
+    a = a >> ch
+    a &= 255
+    b: u64 = w[e]
+    b = b >> ch
+    b &= 255
+    a += 256
+    a -= b
+    return a
+  link no
+    return 0
+# How much point t shall be lighter than the one `by` further, in halves, plus 512: the mean of what both say. 0: this side does not count
+fn mc_slope(w: read u32[n], n, p: read u64[16], t, by, ch) -> u64
+    q: local u64[6]
+    q[0] = 0
+    q[1] = 0
+    q[2] = t
+    q[3] = by
+    q[4] = ch
+    s = p[2]
+    j = t + by
+    q[5] = j
+    j = q[5]
+    if j >= s -> no
+    i = s + j
+    if i >= n -> no
+    a: u64 = w[i]
+    x = a & 8
+    if x != 0 -> no
+    a &= 1
+    q[5] = a
+    i = s * 3
+    i += t
+    if i >= n -> no
+    c: u64 = w[i]
+    x = mc_step_down(w, n, p, c, by, ch)
+    if x == 0 -> other
+    q[0] = x
+    q[1] = 1
+  link other
+    a = q[5]
+    if a == 0 -> both
+    by = q[3]
+    t = q[2]
+    j = t + by
+    s = p[2]
+    i = s * 3
+    i += j
+    q[5] = i
+    i = q[5]
+    if i >= n -> no
+    c: u64 = w[i]
+    by = 0 - by
+    ch = q[4]
+    x = mc_step_down(w, n, p, c, by, ch)
+    if x == 0 -> both
+    y = q[0]
+    y += 512
+    y -= x
+    q[0] = y
+    y = q[1]
+    y += 1
+    q[1] = y
+  link both
+    x = q[0]
+    y = q[1]
+    if y == 2 -> yes
+    if y == 0 -> own
+    x += x
+    -> yes
+  link own
+    t = q[2]
+    by = q[3]
+    j = t + by
+    q[5] = j
+    j = q[5]
+    if t >= n -> no
+    if j >= n -> no
+    ch = q[4]
+    a: u64 = w[t]
+    a = a >> ch
+    a &= 255
+    b: u64 = w[j]
+    b = b >> ch
+    b &= 255
+    x = a + 256
+    x -= b
+    x += x
+  link yes
+    return x
+  link no
+    return 0
+fn mc_slopes_at(w: write u32[n], n, p: read u64[16], t, ch)
+    q: local u64[5]
+    q[0] = 2147483648
+    q[1] = t
+    q[2] = ch
+    k = 0
+  link more
+    t = q[1]
+    y = p[0]
+    if y == 0 -> done
+    x = t / y
+    x *= y
+    x = t - x
+    if k == 1 -> right
+    if k == 2 -> above
+    if k == 3 -> below
+    if x == 0 -> not
+    by = 0 - 1
+    -> ask
+  link right
+    x += 1
+    if x >= y -> not
+    by = 1
+    -> ask
+  link above
+    if t < y -> not
+    by = 0 - y
+    -> ask
+  link below
+    by = y
+  link ask
+    ch = q[2]
+    x = mc_slope(w, n, p, t, by, ch)
+    if x == 0 -> not
+    x = x << 15
+    y = q[0]
+    y += x
+    y -= 16777216
+    q[0] = y
+    -> next
+  link not
+    y = q[0]
+    x = 1 << k
+    y |= x
+    q[0] = y
+  link next
+    k += 1
+    if k < 4 -> more
+    s = p[2]
+    i = s * 5
+    t = q[1]
+    i += t
+    if i >= n -> done
+    y = q[0]
+    w[i] = y
+  link done
+    return
+# Gets fields 4 and 5 ready
+fn mc_slopes(w: write u32[n], n, p: read u64[16], ch)
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    x: u64 = w[k]
+    x = x >> ch
+    x &= 255
+    x += 256
+    x = x << 16
+    i = s * 4
+    i += k
+    if i >= n -> done
+    w[i] = x
+    i = s + k
+    if i >= n -> done
+    x: u64 = w[i]
+    x &= 1
+    if x == 0 -> next
+    mc_slopes_at(w, n, p, k, ch)
+  link next
+    k += 1
+    -> more
+  link done
+    return
+fn mc_even_side(w: read u32[n], n, i, u) -> u64
+    if i >= n -> no
+    x: u64 = w[i]
+    return x
+  link no
+    return u
+# One point goes to where its four sides want it, and by / 256 as far: a little too far is quicker (Young 1954)
+fn mc_even_one(w: write u32[n], n, p: read u64[16], t, by)
+    q: local u64[4]
+    q[2] = by
+    s = p[2]
+    i = s * 5
+    i += t
+    if i >= n -> done
+    b: u64 = w[i]
+    q[0] = b
+    i = s * 4
+    i += t
+    if i >= n -> done
+    q[3] = i
+    u: u64 = w[i]
+    a = b & 0xfffffff0
+    x = b & 1
+    if x != 0 -> no1
+    j = i - 1
+    x = mc_even_side(w, n, j, u)
+    a += x
+    -> two
+  link no1
+    a += u
+  link two
+    b = q[0]
+    i = q[3]
+    x = b & 2
+    if x != 0 -> no2
+    j = i + 1
+    x = mc_even_side(w, n, j, u)
+    a += x
+    -> three
+  link no2
+    a += u
+  link three
+    b = q[0]
+    i = q[3]
+    x = b & 4
+    if x != 0 -> no3
+    y = p[0]
+    j = i - y
+    x = mc_even_side(w, n, j, u)
+    a += x
+    -> four
+  link no3
+    a += u
+  link four
+    b = q[0]
+    i = q[3]
+    x = b & 8
+    if x != 0 -> no4
+    y = p[0]
+    j = i + y
+    x = mc_even_side(w, n, j, u)
+    a += x
+    -> all
+  link no4
+    a += u
+  link all
+    # 2^29 too much because of field 5, and 2^36 more, so that nothing goes below 0 on the way
+    a = a >> 2
+    by = q[2]
+    by &= 511
+    x = a * by
+    x += 17592186044416
+    y = by - 256
+    y *= u
+    x -= y
+    x = x >> 8
+    y = by << 21
+    y += 68719476736
+    if x > y -> fine
+    x = y
+  link fine
+    x -= y
+    x = x if x < 0xffffffff else 0xffffffff
+    i = q[3]
+    if i >= n -> done
+    w[i] = x
+  link done
+    return
+# Once over all points from p[3] to before p[4]
+fn mc_even(w: write u32[n], n, p: read u64[16], by)
+    k = p[3]
+  link more
+    if k >= n -> done
+    y = p[4]
+    if k >= y -> done
+    i = p[2]
+    i += k
+    if i >= n -> done
+    x: u64 = w[i]
+    x &= 1
+    if x == 0 -> next
+    mc_even_one(w, n, p, k, by)
+  link next
+    k += 1
+    -> more
+  link done
+    return
+# The colours come back from field 4
+fn mc_evened(w: write u32[n], n, p: read u64[16], ch)
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    i = s + k
+    if i >= n -> done
+    x: u64 = w[i]
+    x &= 1
+    if x == 0 -> next
+    i = s * 4
+    i += k
+    if i >= n -> done
+    x: u64 = w[i]
+    x += 32768
+    x = x >> 16
+    x = x if x > 256 else 256
+    x -= 256
+    x = x if x < 255 else 255
+    x = x << ch
+    y = 255 << ch
+    a: u64 = w[k]
+    a |= y
+    a ^= y
+    a |= x
+    w[k] = a
+  link next
+    k += 1
+    -> more
+  link done
+    return
+
+# How deep in the hole each point lies, in steps to the side, up or down (Rosenfeld and Pfaltz 1966): once forward and once back, bits 8 and more of field 1.
+# best, or how deep the point i is if that is less
+fn mc_deep_at(w: read u32[n], n, s, i, best) -> u64
+    if i >= s -> no
+    x = s + i
+    if x >= n -> no
+    a: u64 = w[x]
+    x = a & 8
+    if x != 0 -> no
+    x = a & 1
+    if x == 0 -> known
+    x = a >> 8
+    if x == 0 -> no
+    x = x if x < best else best
+    return x
+  link known
+    return 0
+  link no
+    return best
+# i, j: the two beside point t that were looked at already
+fn mc_deep_one(w: write u32[n], n, s, t, i, j)
+    q: local u64[1]
+    q[0] = t
+    x = mc_deep_at(w, n, s, i, 1048576)
+    x = mc_deep_at(w, n, s, j, x)
+    x += 1
+    t = q[0]
+    i = s + t
+    if i >= n -> done
+    a: u64 = w[i]
+    y = a >> 8
+    if y == 0 -> put
+    if y <= x -> done
+  link put
+    a &= 255
+    x = x << 8
+    a |= x
+    if i >= n -> done
+    w[i] = a
+  link done
+    return
+# The one beside t in its row: `by` 1 or, for the one before it, -1. What no point is if the row ends there
+fn mc_deep_side(t, wide, by) -> u64
+    if wide == 0 -> no
+    x = t / wide
+    y = t + by
+    e = y / wide
+    if t == 0 -> first
+    if x != e -> no
+    return y
+  link first
+    if by != 1 -> no
+    if wide == 1 -> no
+    return 1
+  link no
+    return 0xffffffffffff
+fn mc_deep_pass(w: write u32[n], n, p: read u64[16], back)
+    q: local u64[2]
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    t = k
+    if back == 0 -> have
+    t = s - k
+    t -= 1
+  link have
+    i = s + t
+    if i >= n -> next
+    a: u64 = w[i]
+    a &= 1
+    if a == 0 -> next
+    q[0] = t
+    y = p[0]
+    if back != 0 -> back
+    by = 0 - 1
+    x = mc_deep_side(t, y, by)
+    t = q[0]
+    y = p[0]
+    j = t - y
+    if t >= y -> put
+    j = 0xffffffffffff
+    -> put
+  link back
+    x = mc_deep_side(t, y, 1)
+    t = q[0]
+    y = p[0]
+    j = t + y
+  link put
+    s = p[2]
+    t = q[0]
+    mc_deep_one(w, n, s, t, x, j)
+  link next
+    k += 1
+    -> more
+  link done
+    return
+# Both ways. p[3] and p[4] get the first point of the hole and the one behind the last. Returns how deep it is
+fn mc_deep(w: write u32[n], n, p: write u64[16]) -> u64
+    mc_deep_pass(w, n, p, 0)
+    mc_deep_pass(w, n, p, 1)
+    p[3] = 0
+    p[4] = 0
+    r = 0
+    k = 0
+  link more
+    if k >= n -> done
+    s = p[2]
+    if k >= s -> done
+    i = s + k
+    if i >= n -> done
+    a: u64 = w[i]
+    x = a & 1
+    if x == 0 -> next
+    y = p[4]
+    if y != 0 -> on
+    p[3] = k
+  link on
+    y = k + 1
+    p[4] = y
+    a = a >> 8
+    r = a if a > r else r
+  link next
+    k += 1
+    -> more
+  link done
+    return r

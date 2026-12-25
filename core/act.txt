@@ -494,6 +494,8 @@ fn mc_do_filter(m, r, k) {
     if k == V_SQUARES { n = mc_num(r, 1, 0) if n < 2 { return mc_need(m, "how large the squares are: squares 8") } return mc_squares(m, mc_least(n, SIDE)) }
     if k <= V_SOFTEN { return mc_felt_by(m, k - V_EDGES) }
     if k == V_SHADOW { return mc_shadow(m, r) }
+    if k == V_MEND { return mc_mend(m, mc_word(r) == "all") }
+    if k == V_HEAL { return mc_heal(m, r, m[M_TOOL][T_ALL]) }
     if k == V_ENAMEL { return mc_enamel(m, mc_within(mc_num(r, 16, 128), 8, 1600), mc_within(mc_num(r, 1, 100), 1, 400)) }
     return mc_outline_(m, r)
 }

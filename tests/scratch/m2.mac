@@ -1,0 +1,4 @@
+open coffee.png
+select path "M 150 215 L 250 180 L 330 215 L 360 330 L 260 345 L 160 300 Z"
+mend
+select none

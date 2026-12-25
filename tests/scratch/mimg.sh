@@ -1,0 +1,1 @@
+cd /home/claude/tailorbird-os; { cat system.txt; echo "file new/settings/models tests/console/models"; } > mac.list; /home/claude/bin/humboldt run build.txt mac.list --read . --allow programs --allow log --memory 1800000000 --steps 1000000000000 --output /tmp/m.img 2>&1 | grep -v "bytes, " | tail -5; rm mac.list

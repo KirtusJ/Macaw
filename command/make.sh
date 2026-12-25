@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")/.."
 mkdir -p build; B="$PWD/build"
 [ -f "$B/m.humboldt.canary" ] && [ -z "$(find kernels -newer "$B/m.humboldt.canary" -name '[0-9]_*.txt')" ] || sh tools/make.sh "$1" "$2" "$B/m.humboldt"
-C="base doc show adjust tools paint path letters filter move do act packing pixels_in pixels_out zip file"
+C="base doc show adjust tools paint path letters filter mend move do act packing pixels_in pixels_out zip file"
 L=""; for f in $C; do L="$L,core/$f.txt"; done
 "$2" run command/page.txt guide/commands.md --output "$B/page_.txt"
 "$2" run tools/gather.txt "=${L#,},build/page_.txt,command/engine.txt" --read . --steps 100000000000 --output "$B/engine_.txt"

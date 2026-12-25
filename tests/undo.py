@@ -2,7 +2,7 @@
 # HUMBOLDT is the command that tools/make.sh made. A plain list of commands with random numbers, some of them wrong on purpose
 import os, random, shutil, struct, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__)); top = os.path.dirname(here); tmp = os.path.join(top, 'build', 't')
-CORE = 'base doc show adjust tools paint path letters filter move do act packing pixels_in pixels_out zip file'.split()
+CORE = 'base doc show adjust tools paint path letters filter mend move do act packing pixels_in pixels_out zip file'.split()
 def ready():
     os.makedirs(tmp, exist_ok=True)
     fs = [open(os.path.join(top, 'fonts', f), 'rb').read() for f in ('IBMPlexSans-Regular.ttf', 'IBMPlexSans-SemiBold.ttf', 'IBMPlexMono-Regular.ttf', 'IBMPlexSerif-Medium.ttf')]

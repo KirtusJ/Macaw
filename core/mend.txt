@@ -1,0 +1,244 @@
+# `mend`: what is selected goes away, and what may have been behind it is made up from the rest of the picture. How it works stands in kernels/6_mend.txt.
+use base, doc, show, tools, paint, filter
+const Z_ROUNDS = 10     # rounds on the smallest picture. One less on each larger one, and at least 2
+const Z_MOST = 3000000  # points that are looked at, at most
+const Z_LEVELS = 8
+const Z_WORK = 60000000 # points that are looked at while evening out one colour, at most
+
+# all: 1 what is seen is looked at, 0 only the layer. The answer goes onto the layer that is worked on
+fn mc_mend(m, all) {
+    k = mc_d(m, D_SEL)
+    if k == 0 { return mc_no(m, "select what shall go away first") }
+    return mc_mend_piece(m, k, all, "Mend")
+}
+# k: a piece with a byte for each point of the picture: what goes away
+fn mc_mend_piece(m, k, all, name) {
+    mc_show(m)
+    mc_step(m, name)
+    i = mc_paintable(m)
+    if i < 0 { mc_cancel(m) return 0 }
+    b = mc_cover_box(m, k)
+    if b == 0 { mc_cancel(m) return mc_no(m, "nothing is covered by this") }
+    # as much around it as it is large itself, and more if there is room
+    a = mc_mend_around(m, b)
+    if mc_w(a) < 16 or mc_h(a) < 16 or mc_w(a) * mc_h(a) > Z_MOST { mc_cancel(m) return mc_no(m, "this is too large to be made up. Select less at once") }
+    l = list(Z_LEVELS)
+    s = mc_mend_field(m, a)
+    if s == 0 { mc_cancel(m) return 0 }
+    l[0] = s
+    from_ = mc_l(m, i, L_PIECE)
+    if all { from_ = m[M_SEEN] }
+    mc_mend_fill(m, s, a, from_ | k << 32)
+    n = mc_mend_smaller(m, l, b)
+    if n == 0 or not mc_mend_rounds(m, l, n) { mc_mend_free(m, l) mc_cancel(m) return mc_no(m, "there is not enough around it that could be a pattern") }
+    ok = mc_mend_put(m, l[0], a | 0, k)
+    mc_mend_free(m, l)
+    if not ok { mc_cancel(m) return 0 }
+    mc_dirty(m, b)
+    mc_done(m)
+    return 1
+}
+fn mc_mend_around(m, b) {
+    n = mc_most(mc_most(mc_w(b), mc_h(b)), 64)
+    a = mc_common(mc_wider(b, n * 2), mc_all(m))
+    while n > 24 and mc_w(a) * mc_h(a) > Z_MOST { n = n * 3 / 4 a = mc_common(mc_wider(b, n), mc_all(m)) }
+    return a
+}
+# A field: a list of its piece, its numbers for the kernels, its box
+# The largest one has two more fields, for the last step
+fn mc_mend_field(m, b) { return mc_mend_new(m, mc_w(b), mc_h(b), b) }
+fn mc_mend_bytes(m, s) { return mc_piece(m[M_S], s[0])[0 : get8(s[1], 16) * 16] }
+fn mc_mend_new(m, w, h, b) {
+    q = mc_room(m, w * h * (16 + 8 * (kind(b) == 1 and b != 0)))
+    if q == 0 { return 0 }
+    s = list(3)
+    s[0] = q
+    p = bytes(128)
+    set8(p, 0, w) set8(p, 8, h) set8(p, 16, w * h)
+    set8(p, 56, 0x2545f4914f6cdd1d)
+    s[1] = p
+    s[2] = b
+    return s
+}
+fn mc_mend_free(m, l) { for i in 0 .. Z_LEVELS { if kind(l[i]) == 3 { mc_give(m[M_S], l[i][0]) } } }
+# The points and what they are: a hole where k covers anything, unknown where they are not solid
+fn mc_mend_fill(m, s, b, w) {
+    d = mc_piece(m[M_S], s[0])
+    n = get8(s[1], 16)
+    k = mc_piece(m[M_S], w >> 32)
+    p = mc_piece(m[M_S], w & 0xffffffff)
+    wide = mc_w(b)
+    for y in 0 .. mc_h(b) {
+        a = (mc_y(b) + y) * mc_width(m) + mc_x(b)
+        at = y * wide
+        paste(d, at * 4, p[a * 4 : (a + wide) * 4])
+        mc_mend_flags(d[(n + at) * 4 : (n + at + wide) * 4], d[at * 4 : (at + wide) * 4], k[a : a + wide])
+    }
+}
+fn mc_mend_flags(f, p, k) {
+    for x in 0 .. len(k) {
+        v = 0
+        if p[x * 4 + 3] < 250 { v = 8 }
+        if k[x] > 0 { v = 1 }
+        if v > 0 { set4(f, x * 4, v) }
+    }
+}
+# Smaller and smaller, until the hole is only a few points thick. How many there are, or 0
+fn mc_mend_smaller(m, l, b) {
+    n = 1
+    t = mc_least(mc_w(b), mc_h(b))
+    while n < Z_LEVELS and t > 7 {
+        p = l[n - 1][1]
+        w = get8(p, 0) / 2
+        h = get8(p, 8) / 2
+        if w < 20 or h < 20 { break }
+        s = mc_mend_new(m, w, h, 0)
+        if s == 0 { return 0 }
+        l[n] = s
+        mc_mend_halved(mc_mend_bytes(m, l[n - 1]), mc_mend_bytes(m, s), get8(p, 0), w)
+        t = t / 2
+        n += 1
+    }
+    return n
+}
+# Four points become one: the mean of those that are known. If one of them is in the hole the new one is, too
+fn mc_mend_halved(s, d, sw, w) {
+    dn = len(d) / 16
+    for i in 0 .. dn {
+        a = i / w * 2 * sw + i % w * 2
+        f = mc_flags_of(s, len(s) / 16 + a, sw)
+        if f { set4(d, (dn + i) * 4, f) }
+        set4(d, i * 4, mc_mean_of(s, a * 4, sw * 4))
+    }
+}
+fn mc_flags_of(s, a, sw) {
+    f = get4(s, a * 4) | get4(s, a * 4 + 4) | get4(s, (a + sw) * 4) | get4(s, (a + sw) * 4 + 4)
+    if f & 1 { return 1 }
+    return f & 8
+}
+# The mean of four points that lie together, from byte a on
+fn mc_mean_of(s, a, wide) {
+    x = 0x20002
+    y = 0x200
+    for i in 0 .. 4 { c = get4(s, a + (i & 1) * 4 + (i >> 1) * wide) x += c & 0xff00ff y += c & 0xff00 }
+    return x >> 2 & 0xff00ff | y >> 2 & 0xff00 | 0xff000000
+}
+fn mc_mend_rounds(m, l, n) {
+    i = n - 1
+    # where there are too few patterns on a small picture, a larger one begins
+    while i >= 0 { if mc_mend_ready(m, l[i]) >= 8 { break } i -= 1 }
+    if i < 0 { return 0 }
+    first_ = i
+    while i >= 0 {
+        s = l[i]
+        d = mc_mend_bytes(m, s)
+        if i == first_ { mc_mend_layers(d, s[1], 1) mc_mend_nothing(d) } else { mc_mend_ready(m, s) mc_mend_layers(d, s[1], 0) mc_mend_up(mc_mend_bytes(m, l[i + 1]), l[i + 1][1], d, s[1]) }
+        mc_mend_level(d, s[1], mc_most(Z_ROUNDS - 2 * (first_ - i), 2), i | (i == first_) << 8)
+        i -= 1
+    }
+    mc_mend_even(mc_piece(m[M_S], l[0][0]), l[0][1])
+    return 1
+}
+# Which squares touch the hole, and which can be a pattern. How many of these there are
+fn mc_mend_ready(m, s) {
+    d = mc_piece(m[M_S], s[0])
+    p = s[1]
+    host(5, "mc_sums", d, p, 1)
+    host(5, "mc_squares_marked", d, p, 2)
+    host(5, "mc_sums", d, p, 9)
+    return host(5, "mc_squares_marked", d, p, 4)
+}
+# How far inside each point lies. paint: the points get a first colour, from outside to inside
+fn mc_mend_layers(d, p, paint) {
+    if not paint { set8(p, 96, host(5, "mc_deep", d, p)) return 0 }
+    k = 1
+    while k < 4000 { set8(p, 96, k) if host(5, "mc_onion", d, p) == 0 { break } k += 1 }
+}
+# No seams: only the slopes of the pieces count. As often as a hole this deep needs it, but not without end. 2 / (1 + sin(pi / how wide)) is how far each step goes
+fn mc_mend_even(d, p) {
+    deep = mc_most(host(5, "mc_deep", d, p), 1)
+    by = 512 * 65536 / (65536 + mc_sin(32768 / (2 * deep + 1)))
+    times = mc_least(deep * 4 + 12, Z_WORK / mc_most(get8(p, 32) - get8(p, 24), 1) + 8)
+    for c in 0 .. 3 {
+        host(5, "mc_slopes", d, p, c * 8)
+        for k in 0 .. times { host(5, "mc_even", d, p, mc_least(by, 511)) }
+        host(5, "mc_evened", d, p, c * 8)
+    }
+}
+fn mc_mend_nothing(d) { n = len(d) / 4 mc_mend_all(d[n * 2 : n * 3]) }
+fn mc_mend_all(b) { mc_full(b) }
+# The patterns found on the smaller picture, twice as far away and twice as large, are where this one begins
+fn mc_mend_up(s, sp, d, dp) {
+    sw = get8(sp, 0) sn = get8(sp, 16)
+    w = get8(dp, 0) n = get8(dp, 16)
+    mc_mend_nothing(d)
+    for t in 0 .. n {
+        if get4(d, (n + t) * 4) & 2 == 0 { continue }
+        x = t % w
+        y = t / w
+        a = mc_least(y / 2, sn / sw - 1) * sw + mc_least(x / 2, sw - 1)
+        # squares at the edge of the hole may have none there: the one beside it then
+        c = mc_mend_known(s, sn, a, sw)
+        if c < sn { set4(d, (n * 2 + t) * 4, (c / sw * 2 + (y & 1)) * w + c % sw * 2 + (x & 1)) }
+    }
+}
+fn mc_mend_known(s, n, a, w) {
+    for k in 0 .. 5 {
+        b = a
+        if k == 1 { b = a - 1 } if k == 2 { b = a + 1 } if k == 3 { b = a - w } if k == 4 { b = a + w }
+        if b < 0 or b >= n { continue }
+        if get4(s, (n + b) * 4) & 2 { c = get4(s, (n * 2 + b) * 4) if c < n { return c + a - b } }
+    }
+    return n
+}
+# Rounds: look for better patterns, then let them speak. what: which level | 1 << 8 if it is the first
+fn mc_mend_level(d, p, rounds, what) {
+    # from the larger picture the points come first: what the patterns from below say
+    host(5, "mc_rated", d, p)
+    if what < 256 { mc_mend_speaks(d, p, 0) host(5, "mc_rated", d, p) }
+    w = mc_most(get8(p, 0), get8(p, 8))
+    for r in 0 .. rounds {
+        passes = 2
+        if r == 0 { passes = 4 }
+        for k in 0 .. passes {
+            set8(p, 40, k & 1)
+            # far away on the small picture, near on the large ones: there only details are looked for
+            set8(p, 48, mc_most(w >> (r + 2 * (what < 256)), 4))
+            host(5, "mc_match", d, p)
+        }
+        last_ = r == rounds - 1 and what & 255 == 0
+        mc_mend_speaks(d, p, last_)
+        # field 3 says now where each point comes from, and has to stay
+        if not last_ { host(5, "mc_rated", d, p) }
+    }
+}
+fn mc_mend_speaks(d, p, only) {
+    # what counts as very different: 1.2 times the mean
+    set8(p, 80, mc_most(get8(p, 64) * 12 / mc_most(get8(p, 72) * 10, 1), 64))
+    set8(p, 88, only)
+    host(5, "mc_vote", d, p)
+}
+# The answer goes onto the layer, as much as k covers each point
+fn mc_mend_put(m, s, b, k) {
+    i = mc_now(m)
+    if not mc_keep(m, i, b) { return 0 }
+    d = mc_piece(m[M_S], s[0])
+    w = mc_w(b)
+    for y in 0 .. mc_h(b) {
+        a = (mc_y(b) + y) * mc_width(m) + mc_x(b)
+        at = ((mc_y(b) + y - mc_l(m, i, L_Y)) * mc_l(m, i, L_W) + mc_x(b) - mc_l(m, i, L_X)) * 4
+        host(5, "mc_mix", mc_points(m, i)[at : at + w * 4], d[y * w * 4 : (y + 1) * w * 4], mc_piece(m[M_S], k)[a : a + w])
+    }
+    return 1
+}
+# A brush for spots: what it touches goes away. The places as for `stroke`
+fn mc_heal(m, r, all) {
+    q = m[M_PATH]
+    mc_path_new(q)
+    if not mc_line_read(q, r, 0) { return mc_no(m, "places are missing: heal x y x y ...") }
+    mc_path_edge(q, m[M_TOOL][T_SIZE] * 16, 1, 0)
+    k = mc_path_cover(m)
+    if k == 0 { return 0 }
+    # it is of this step and of nobody: the next one sweeps it away
+    return mc_mend_piece(m, k, all, "Heal")
+}
