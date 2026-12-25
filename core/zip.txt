@@ -1,0 +1,129 @@
+# Zip archives, as OpenRaster and others need them. Knows nothing about files: bytes in, bytes out.
+#   z = mc_zip()                          a new one
+#   mc_zip_put(z, name, data, packed)     one more entry. packed 0: as it is, which some want for the first one. No entry has an extra field
+#   mc_zip_end(z)                         the archive as bytes
+#   mc_zip_names(b)                       a list of names, or nil if it is no archive
+#   mc_zip_get(b, name)                   the bytes of an entry, or nil: not there, damaged, too large, or packed in another way
+# Up to 65535 entries and 4 GB. Nothing encrypted, nothing in several parts
+use packing
+
+const MC_ZIP_MOST = 536870912     # the largest entry that is unpacked
+const _CHAIN = 0        # the last part and what was before it
+const _SIZE = 1
+const _INDEX = 2        # the same for the list at the end
+const _INDEXED = 3
+const _N = 4
+
+fn mc_zip() { z = list(5) z[_SIZE] = 0 z[_INDEXED] = 0 z[_N] = 0 return z }
+fn mc_zip_put(z, name, data_, packed) {
+    e = _entry(name, data_, packed)
+    _add(z, _CHAIN, e)
+    _add(z, _INDEX, _line_for(e, name, z[_SIZE] - len(e)))
+    z[_N] = z[_N] + 1
+}
+# At `at` stands a chain, and behind it how many bytes it has
+fn _add(z, at, p) { c = list(2) c[0] = z[at] c[1] = p z[at] = c z[at + 1] = z[at + 1] + len(p) }
+fn _entry(name, d, packed) {
+    k = d
+    if packed { k = mc_packed(d) if len(k) >= len(d) { k = d packed = 0 } }
+    h = bytes(30)
+    set4(h, 0, 0x04034b50)
+    # 2.0 is enough to read it, names are UTF-8, and nobody asks for the time: 1 January 1980
+    set2(h, 4, 20)
+    set2(h, 6, 0x800)
+    set2(h, 8, packed * 8)
+    set2(h, 12, 0x21)
+    set4(h, 14, mc_crc_of(mc_crc_new(), d, 0))
+    set4(h, 18, len(k))
+    set4(h, 22, len(d))
+    set2(h, 26, len(name))
+    return join(h, name, k)
+}
+fn _line_for(e, name, at) {
+    h = bytes(46)
+    set4(h, 0, 0x02014b50)
+    set2(h, 4, 20)
+    paste(h, 6, e[4 : 28])
+    set4(h, 42, at)
+    return join(h, name)
+}
+fn mc_zip_end(z) {
+    n = z[_SIZE]
+    m = z[_INDEXED]
+    o = bytes(n + m + 22)
+    _paste_chain(o, n, z[_CHAIN])
+    _paste_chain(o, n + m, z[_INDEX])
+    e = o[n + m : n + m + 22]
+    set4(e, 0, 0x06054b50)
+    set2(e, 8, z[_N])
+    set2(e, 10, z[_N])
+    set4(e, 12, m)
+    set4(e, 16, n)
+    return o
+}
+fn _paste_chain(o, at, c) { while kind(c) != 0 { at -= len(c[1]) paste(o, at, c[1]) c = c[0] } }
+
+# ---- Reading. The list at the end counts: where it begins | how many entries << 32, or -1
+fn _list_of(b) {
+    at = len(b) - 22
+    least = at - 65535
+    while at >= 0 and at >= least {
+        if b[at] == 'P' {
+            if get4(b, at) == 0x06054b50 and at + 22 + get2(b, at + 20) == len(b) {
+                from = get4(b, at + 16)
+                if get2(b, at + 4) != 0 or from > at or get4(b, at + 12) > at - from { return -1 }
+                return from | get2(b, at + 10) << 32
+            }
+        }
+        at -= 1
+    }
+    return -1
+}
+# The line of the list that begins at `at`, or nil
+fn _line_at(b, at) {
+    if at + 46 > len(b) { return nil }
+    if get4(b, at) != 0x02014b50 { return nil }
+    n = 46 + get2(b, at + 28) + get2(b, at + 30) + get2(b, at + 32)
+    if at + n > len(b) { return nil }
+    return b[at : at + n]
+}
+fn mc_zip_names(b) {
+    k = _list_of(b)
+    if k < 0 { return nil }
+    at = k & 0xffffffff
+    l = list(k >> 32)
+    for i in 0 .. k >> 32 {
+        e = _line_at(b, at)
+        if kind(e) == 0 { return nil }
+        l[i] = e[46 : 46 + get2(e, 28)]
+        at += len(e)
+    }
+    return l
+}
+fn mc_zip_get(b, name) {
+    k = _list_of(b)
+    if k < 0 { return nil }
+    at = k & 0xffffffff
+    for i in 0 .. k >> 32 {
+        e = _line_at(b, at)
+        if kind(e) == 0 { return nil }
+        if e[46 : 46 + get2(e, 28)] == name { return _unpacked(b, e) }
+        at += len(e)
+    }
+    return nil
+}
+fn _unpacked(b, e) {
+    at = get4(e, 42)
+    n = get4(e, 20)
+    size = get4(e, 24)
+    how = get2(e, 10)
+    if get2(e, 8) & 1 or size > MC_ZIP_MOST or at + 30 > len(b) { return nil }
+    if get4(b, at) != 0x04034b50 { return nil }
+    at += 30 + get2(b, at + 26) + get2(b, at + 28)
+    if at + n > len(b) { return nil }
+    d = b[at : at + n]
+    if how == 0 { if n != size { return nil } } else if how == 8 { d = mc_unpacked(d, size) } else { return nil }
+    if kind(d) == 0 { return nil }
+    if mc_crc_of(mc_crc_new(), d, 0) != get4(e, 16) { return nil }
+    return d
+}
