@@ -392,3 +392,53 @@ fn mc_count(h: write u32[1024], s: read u32[n], n)
     -> more
   link done
     return
+
+# ---- The edge of a selection, on the screen. d: a row there. s: how much each point of the picture belongs to it. p: 0 how wide the picture is, 1 where the row
+# begins in it and 2 how far it is from one point of the screen to the next, both in 1/65536, 3 which row of the picture it is, 4 the one of the row above on the
+# screen, 5 where the dashes begin
+fn mc_ants(d: write u32[n], n, s: read u8[m], m, p: read u64[8])
+    q: local u64[2]
+    i = 0
+    q[0] = 0
+  link more
+    if i >= n -> done
+    x: u64 = p[2]
+    x *= i
+    y: u64 = p[1]
+    x += y
+    x = x >> 16
+    w: u64 = p[0]
+    if x >= w -> done
+    y: u64 = p[3]
+    y *= w
+    y += x
+    if y >= m -> done
+    a: u64 = s[y]
+    a = a >> 7
+    y: u64 = p[4]
+    y *= w
+    y += x
+    if y >= m -> done
+    b: u64 = s[y]
+    b = b >> 7
+    c = q[0]
+    q[0] = a
+    if i == 0 -> first
+    if a != c -> edge
+  link first
+    if a == b -> next
+  link edge
+    x: u64 = p[5]
+    x += i
+    x = x >> 2
+    x &= 1
+    if x == 0 -> dark
+    d[i] = 0xffffffff
+    -> next
+  link dark
+    d[i] = 0xff101014
+  link next
+    i += 1
+    -> more
+  link done
+    return

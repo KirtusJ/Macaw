@@ -1,0 +1,195 @@
+# The picture on the screen
+# From the screen to the picture, in 1/256 points, and back
+fn ma_px(s, x) { return s[A_SX] + mc_quot((x - LEFT) * 16777216 + 8388608, s[A_ZOOM]) }
+fn ma_py(s, y) { return s[A_SY] + mc_quot((y - TOP - OPTIONS) * 16777216 + 8388608, s[A_ZOOM]) }
+fn ma_qx(s, x) { return LEFT + sar((x - s[A_SX]) * s[A_ZOOM] + 8388608, 24) }
+fn ma_qy(s, y) { return TOP + OPTIONS + sar((y - s[A_SY]) * s[A_ZOOM] + 8388608, 24) }
+fn ma_zoom_to(s, z, x, y) {
+    z = mc_within(z, 1024, 65536 * 40)
+    px = ma_px(s, x)
+    py = ma_py(s, y)
+    s[A_ZOOM] = z
+    s[A_SX] = s[A_SX] + px - ma_px(s, x)
+    s[A_SY] = s[A_SY] + py - ma_py(s, y)
+    s[A_ALL] = 1
+}
+# The next step of the zoom. 100% is always one of them
+data MA_ZOOMS = 04 08 10 15 20 2b 40 55 80 ab
+fn ma_zoom_step(s, up) {
+    z = s[A_ZOOM]
+    b = 0
+    for i in 0 .. 24 {
+        v = ma_zoom_of(i)
+        if up { if v > z { b = v break } } else if v < z { b = v }
+    }
+    if b == 0 { return z }
+    return b
+}
+fn ma_zoom_of(i) { if i < 10 { return MA_ZOOMS[i] * 256 } i -= 10 if i & 1 { return 98304 << i / 2 } return 65536 << i / 2 }
+# All of it is seen
+fn ma_fit(s) {
+    m = s[A_M]
+    v = ma_view(s)
+    w = mc_width(m)
+    h = mc_height(m)
+    if w == 0 { return 0 }
+    z = mc_least((bw(v) - 40) * 65536 / w, (bh(v) - 40) * 65536 / h)
+    if z > 65536 { z = mc_least(z / 65536, 8) * 65536 }
+    s[A_ZOOM] = mc_most(z, 1024)
+    ma_middle(s)
+}
+fn ma_middle(s) {
+    v = ma_view(s)
+    s[A_SX] = mc_width(s[A_M]) * 128 - bw(v) * 8388608 / s[A_ZOOM]
+    s[A_SY] = mc_height(s[A_M]) * 128 - bh(v) * 8388608 / s[A_ZOOM]
+    s[A_ALL] = 1
+}
+# Where the whole picture lies on the screen: 4 numbers, which can be large
+fn ma_edges(s) {
+    e = list(4)
+    e[0] = ma_qx(s, 0) e[1] = ma_qy(s, 0)
+    e[2] = ma_qx(s, mc_width(s[A_M]) * 256) e[3] = ma_qy(s, mc_height(s[A_M]) * 256)
+    return e
+}
+# Draws box b of the screen anew, as far as it belongs to the view
+fn ma_draw_view(s, b) {
+    c = s[A_G][G_C]
+    b = common(b, ma_view(s))
+    if b == 0 { return 0 }
+    old = c[C_CLIP]
+    c[C_CLIP] = b
+    fill(c, b, Z_VIEW)
+    if mc_width(s[A_M]) > 0 { ma_draw_picture(s, b) }
+    c[C_CLIP] = b
+    ma_draw_marks(s)
+    c[C_CLIP] = old
+}
+fn ma_draw_picture(s, b) {
+    mc_show(s[A_M])
+    e = ma_edges(s)
+    c = s[A_G][G_C]
+    # a shadow below the picture
+    if e[2] > e[0] and e[3] > e[1] { veil(c, ma_box_of(e[0] + 4, e[1] + 4, e[2] + 4, e[3] + 4), 0, 120) }
+    x0 = mc_most(bx(b), e[0]) x1 = mc_least(bx(b) + bw(b), e[2])
+    y0 = mc_most(by(b), e[1]) y1 = mc_least(by(b) + bh(b), e[3])
+    if x0 >= x1 { return 0 }
+    k = bytes(16)
+    set4(k, 8, 0xb9bcc4) set4(k, 12, 0xd6d8dd)
+    n = bytes(64)
+    for y in y0 .. y1 {
+        d = c[C_BUF][(y * c[C_WIDE] + x0) * 4 : (y * c[C_WIDE] + x1) * 4]
+        ma_view_row(s, d, x0 | y << 32, n)
+        set4(k, 0, x0) set4(k, 4, y)
+        host(5, "mc_checker", d, k)
+    }
+    if mc_d(s[A_M], D_SEL) != 0 { for y in y0 .. y1 { ma_ants_row(s, c[C_BUF][(y * c[C_WIDE] + x0) * 4 : (y * c[C_WIDE] + x1) * 4], x0 | y << 32, n) } }
+}
+# A box from its corners, cut so that its numbers fit
+fn ma_box_of(x0, y0, x1, y1) { x0 = mc_within(x0, -4, 16000) y0 = mc_within(y0, -4, 16000) return box(x0, y0, mc_within(x1, x0, 16000) - x0, mc_within(y1, y0, 16000) - y0) }
+fn ma_view_row(s, d, xy, n) {
+    m = s[A_M]
+    p = mc_piece(m[M_S], m[M_SEEN])
+    z = s[A_ZOOM]
+    x = ma_px(s, xy & 0xffffffff)
+    y = ma_py(s, xy >> 32)
+    set8(n, 0, mc_width(m)) set8(n, 8, mc_height(m))
+    if z >= 65536 {
+        set8(n, 16, x * 256) set8(n, 24, mc_within(y, 0, mc_height(m) * 256 - 1) * 256) set8(n, 32, 4294967296 / z) set8(n, 40, 0) set8(n, 48, 0)
+        host(5, "mc_moved", d, p, n)
+        return 0
+    }
+    wide = 16777216 / z
+    x = mc_most(x - wide / 2, 0)
+    y = mc_within(y - wide / 2, 0, mc_height(m) * 256 - 1)
+    set8(n, 16, y) set8(n, 24, mc_least(y + wide, mc_height(m) * 256))
+    set8(n, 40, wide)
+    # in pieces, so that what is rounded away does not add up
+    k = len(d) / 4
+    i = 0
+    while i < k {
+        e = mc_least(i + 32, k)
+        set8(n, 32, x + i * 16777216 / z)
+        host(5, "mc_smaller", d[i * 4 : e * 4], p, n)
+        i = e
+    }
+}
+fn ma_ants_row(s, d, xy, n) {
+    m = s[A_M]
+    y = xy >> 32
+    set8(n, 0, mc_width(m))
+    set8(n, 8, mc_most(ma_px(s, xy & 0xffffffff), 0) * 256)
+    set8(n, 16, 4294967296 / s[A_ZOOM])
+    set8(n, 24, mc_within(sar(ma_py(s, y), 8), 0, mc_height(m) - 1))
+    set8(n, 32, mc_within(sar(ma_py(s, y - 1), 8), 0, mc_height(m) - 1))
+    set8(n, 40, (xy & 0xffffffff) + y)
+    host(5, "mc_ants", d, mc_piece(m[M_S], mc_d(m, D_SEL)), n)
+}
+# Lines that belong to the tool and not to the picture
+fn ma_draw_marks(s) {
+    c = s[A_G][G_C]
+    if s[A_HAND] == J_LASSO { ma_lasso_shown(s) }
+    t = s[A_TOOL]
+    if t == U_CROP and s[A_MANY] == 4 { ma_crop_shown(s) }
+    if t == U_MOVE and s[A_HAND] != J_PAN and mc_width(s[A_M]) > 0 {
+        b = mc_place_of(s[A_M], mc_now(s[A_M]))
+        if mc_l(s[A_M], mc_now(s[A_M]), L_KIND) == K_TEXT { ma_dashes(c, ma_box_of(ma_qx(s, mc_x(b) * 256), ma_qy(s, mc_y(b) * 256), ma_qx(s, (mc_x(b) + mc_w(b)) * 256), ma_qy(s, (mc_y(b) + mc_h(b)) * 256))) }
+    }
+    if t >= U_BRUSH and t <= U_CLONE and s[A_OLDX] >= 0 and s[A_HAND] != J_PAN { ma_ring(c, s[A_OLDX], s[A_OLDY], s[A_M][M_TOOL][T_SIZE] * s[A_ZOOM] / 65536) }
+    if t == U_CLONE and s[A_FROM] != -1 { x = ma_qx(s, sar(s[A_FROM] << 32, 32)) y = ma_qy(s, sar(s[A_FROM], 32)) fill(c, box(x - 6, y, 13, 1), Z_GOLD) fill(c, box(x, y - 6, 1, 13), Z_GOLD) }
+}
+fn ma_dashes(c, b) {
+    x = 0
+    while x < bw(b) { k = 0xffffff if x & 4 { k = 0x202020 } fill(c, box(bx(b) + x, by(b), 4, 1), k) fill(c, box(bx(b) + x, by(b) + bh(b) - 1, 4, 1), k) x += 4 }
+    x = 0
+    while x < bh(b) { k = 0xffffff if x & 4 { k = 0x202020 } fill(c, box(bx(b), by(b) + x, 1, 4), k) fill(c, box(bx(b) + bw(b) - 1, by(b) + x, 1, 4), k) x += 4 }
+}
+fn ma_crop_shown(s) {
+    c = s[A_G][G_C]
+    b = ma_places_box(s)
+    v = ma_view(s)
+    veil(c, box(bx(v), by(v), bw(v), by(b) - by(v)), 0, 140)
+    veil(c, box(bx(v), by(b) + bh(b), bw(v), by(v) + bh(v) - by(b) - bh(b)), 0, 140)
+    veil(c, box(bx(v), by(b), bx(b) - bx(v), bh(b)), 0, 140)
+    veil(c, box(bx(b) + bw(b), by(b), bx(v) + bw(v) - bx(b) - bw(b), bh(b)), 0, 140)
+    ma_dashes(c, b)
+    for i in 1 .. 3 { veil(c, box(bx(b) + bw(b) * i / 3, by(b), 1, bh(b)), 0xffffff, 90) veil(c, box(bx(b), by(b) + bh(b) * i / 3, bw(b), 1), 0xffffff, 90) }
+}
+# The box between the first two places in A_PATH, on the screen
+fn ma_places_box(s) {
+    p = s[A_PATH]
+    x = signed(get4(p, 0), 32) y = signed(get4(p, 4), 32) u = signed(get4(p, 8), 32) w = signed(get4(p, 12), 32)
+    return ma_box_of(ma_qx(s, mc_least(x, u)), ma_qy(s, mc_least(y, w)), ma_qx(s, mc_most(x, u)), ma_qy(s, mc_most(y, w)))
+}
+fn ma_lasso_shown(s) {
+    c = s[A_G][G_C]
+    p = s[A_PATH]
+    for i in 1 .. s[A_MANY] {
+        a = at16(ma_qx(s, signed(get4(p, i * 8 - 8), 32)) * 16 + 8, ma_qy(s, signed(get4(p, i * 8 - 4), 32)) * 16 + 8)
+        b = at16(ma_qx(s, signed(get4(p, i * 8), 32)) * 16 + 8, ma_qy(s, signed(get4(p, i * 8 + 4), 32)) * 16 + 8)
+        stroke(c, a, b, 0x101014 | 48 << 32)
+        stroke(c, a, b, 0xffffff | 20 << 32)
+    }
+}
+# The ring around what the brush will reach: dark and light, so it is seen on everything. size: 1/16 points
+fn ma_ring(c, x, y, size) {
+    r = size / 32
+    if r < 2 { fill(c, box(x - 5, y, 3, 1), 0xffffff) fill(c, box(x + 3, y, 3, 1), 0xffffff) fill(c, box(x, y - 5, 1, 3), 0xffffff) fill(c, box(x, y + 3, 1, 3), 0xffffff) return 0 }
+    if r > 3000 { return 0 }
+    # an eighth of it, and seven mirrors
+    a = r
+    b = 0
+    e = 1 - r
+    while b <= a {
+        k = 0xffffff
+        if b & 8 { k = 0x18181c }
+        for i in 0 .. 4 {
+            u = a w = b
+            if i & 1 { u = 0 - a }
+            if i & 2 { w = 0 - b }
+            fill(c, box(x + u, y + w, 1, 1), k)
+            fill(c, box(x + w, y + u, 1, 1), k)
+        }
+        b += 1
+        if e < 0 { e += 2 * b + 1 } else { a -= 1 e += 2 * (b - a) + 1 }
+    }
+}

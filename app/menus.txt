@@ -1,0 +1,128 @@
+# The menus. Each line: what it says | its key | what it does. A command of the core, or `!` and something that only the window can do, or `?` and a card
+data MA_MENUNAMES = "File\0Edit\0Picture\0Layer\0Select\0Filter\0Colours\0View\0Help\0"
+data MA_MENUS = "New ...|Ctrl N|?new\nOpen ...|Ctrl O|!open\nPlace as a layer ...||!place\n-\nSave|Ctrl S|!save\nSave as ...|Ctrl Shift S|!saveas\nExport as PNG or JPEG ...|Ctrl E|!export\n-\nClose|Ctrl W|!close\n\0Undo|Ctrl Z|!undo\nRedo|Ctrl Shift Z|!redo\n-\nCopy|Ctrl C|!copy\nPaste as a layer|Ctrl V|!paste\nClear|Del|clear\nFill with the colour|Shift Del|fill\n-\nAsk Taylor ...|Ctrl T|!taylor\nCommand ...|Ctrl K|?command\nWhat was done, as text ...||!script\n\0Size ...||?size\nFrame ...||?frame\nCrop to the selection||crop\nCut away what lies outside||trim\n-\nTurn right||turn 90 all\nTurn left||turn -90 all\nTurn round||turn 180 all\nMirror across||mirror across all\nMirror down||mirror down all\n-\nFlatten||layer flatten\n\0New|Ctrl L|layer new\nCopy|Ctrl J|layer copy\nNew one from the selection|Ctrl Shift J|layer cut\nDelete||layer delete\nMerge down|Ctrl M|layer merge\n-\nName ...|F2|?name\nHold to the one below||layer hold\nLet go||layer free\nMask from the selection||layer mask\nMask away||layer unmask\nLock||layer lock\nUnlock||layer unlock\n-\nTurn ...||?turn\nStretch ...||?stretch\nMirror across||mirror across\nMirror down||mirror down\n-\nShadow ...||?shadow\nOutline ...||?outline\nText to points||layer points\n\0Everything|Ctrl A|select all\nNothing|Ctrl D|select none\nThe other way round|Ctrl I|select invert\nWhat is on the layer||select layer\n-\nLarger ...||?grow\nSmaller ...||?shrink\nSofter ...||?soft\n\0Again|Ctrl F|!again\n-\nBlur ...||?blur\nSharpen ...||?sharpen\nGrain ...||?grain\nSquares ...||?squares\n-\nEdges||edges\nRaised||raised\nDrawn||drawn\nSoften||soften\n\0Light and contrast ...||?light\nHue ...||?hue\nLevels ...||?levels\nWarmth ...||?warm\nSteps ...||?steps\nBlack and white ...||?border\n-\nInvert||invert\nGrey||grey\nFrom the two colours||tone @g @c\n-\nLight as a layer||adjust light 10 10\nHue as a layer||adjust hue 30 0 0\nGrey as a layer||adjust grey\n\0Larger|Ctrl +|!zoomin\nSmaller|Ctrl -|!zoomout\n100%|Ctrl 1|!full\nAll of it|Ctrl 0|!fit\n\0Keys|F1|?keys\nAbout Macaw||?about\n\0"
+fn ma_menu(i) { return mc_nth(MA_MENUS, i) }
+fn ma_line(t, i) { a = 0 while i > 0 { a = find(t, 10, a) + 1 i -= 1 } return t[a : find(t, 10, a)] }
+# Part i of a line, between the |
+fn ma_part_of(l, i) { a = 0 while i > 0 { a = find(l, '|', a) + 1 i -= 1 } if a > len(l) { return "" } return l[a : find(l, '|', a)] }
+const LINEHIGH = 25
+# Where menu i begins in the bar, and how wide its name is << 16
+fn ma_menu_at(s, i) {
+    c = s[A_G][G_C]
+    x = 44
+    for j in 0 .. i { x += width(c, mc_nth(MA_MENUNAMES, j)) + 20 }
+    return x | width(c, mc_nth(MA_MENUNAMES, i)) + 20 << 16
+}
+fn ma_menu_box(s) {
+    i = s[A_MENU] - 1
+    if i == 99 { g = s[A_G] return box(g[G_WIDE] - RIGHT - 60, TOP + 60, 170, 17 * 24 + 12) }
+    return box(ma_menu_at(s, i) & 0xffff, TOP, 280, ma_menu_high(i))
+}
+fn ma_menu_high(i) { t = ma_menu(i) h = 12 for j in 0 .. count(t, 10) { h += LINEHIGH if ma_line(t, j) == "-" { h -= LINEHIGH - 9 } } return h }
+# The bar at the top
+fn ma_top(s) {
+    g = s[A_G]
+    c = g[G_C]
+    fill(c, box(0, 0, g[G_WIDE], TOP), Z_BACK)
+    # four feathers
+    for i in 0 .. 4 { pill(c, box(14 + i * 6, 9 + i % 2 * 2, 4, 16 - i % 2 * 4), get4(MA_FEATHERS, i * 4), 2) }
+    face(g, SANS | 14 << 8)
+    for i in 0 .. 9 {
+        a = ma_menu_at(s, i)
+        b = box(a & 0xffff, 4, a >> 16, TOP - 8)
+        h = hot(g, b)
+        if s[A_MENU] == i + 1 or h { pill(c, b, Z_RAISED, 5) }
+        centred(c, b, mc_nth(MA_MENUNAMES, i), Z_INK)
+        if pressed(g, b) { s[A_MENU] = i + 1 s[A_ALL] = 1 }
+        # with one open, the others open when the pointer gets there
+        if h and s[A_MENU] > 0 and s[A_MENU] < 100 and s[A_MENU] != i + 1 { s[A_MENU] = i + 1 s[A_ALL] = 1 }
+    }
+    t = ma_title(s)
+    left(c, box(g[G_WIDE] - 16 - width(c, t), 0, 10, TOP), t, Z_FAINT)
+}
+fn ma_title(s) {
+    if mc_width(s[A_M]) == 0 { return "" }
+    t = "Without a name"
+    if kind(s[A_NAME]) == 2 { t = ma_last_name(s[A_NAME]) }
+    if ma_changed(s) { t = join(t, " •") }
+    return t
+}
+fn ma_last_name(n) { a = 0 for i in 0 .. len(n) { if n[i] == '/' { a = i + 1 } } return n[a : len(n)] }
+fn ma_changed(s) { return s[A_M][M_AT] != s[A_CLEAN] }
+# An open menu gets the event first. 1 if nobody else shall have it
+fn ma_menu_takes(s) {
+    g = s[A_G]
+    e = g[G_EVENT]
+    if e == E_KEY { if g[G_KEY] == K_ESC { s[A_MENU] = 0 } return g[G_KEY] == K_ESC }
+    if e != E_DOWN and e != E_UP { return 0 }
+    b = ma_menu_box(s)
+    if within(b, g[G_X], g[G_Y]) {
+        if e == E_UP { i = ma_menu_hit(s) if i >= 0 { k = s[A_MENU] s[A_MENU] = 0 s[A_ALL] = 1 if k == 100 { ma_do(s, join("way ", mc_nth(MC_WAYS, i))) } else { ma_act(s, ma_part_of(ma_line(ma_menu(k - 1), i), 2)) } } }
+        return 1
+    }
+    # on the bar itself the bar decides
+    if g[G_Y] < TOP and e == E_UP { return 1 }
+    if e == E_DOWN { s[A_MENU] = 0 s[A_ALL] = 1 return 1 }
+    return 0
+}
+fn ma_menu_hit(s) {
+    g = s[A_G]
+    b = ma_menu_box(s)
+    if s[A_MENU] == 100 { return mc_within((g[G_Y] - by(b) - 6) / 24, 0, 16) }
+    t = ma_menu(s[A_MENU] - 1)
+    y = by(b) + 6
+    for i in 0 .. count(t, 10) { h = LINEHIGH if ma_line(t, i) == "-" { h = 9 } if g[G_Y] >= y and g[G_Y] < y + h { if h == 9 { return -1 } return i } y += h }
+    return -1
+}
+fn ma_menu_shown(s) {
+    g = s[A_G]
+    c = g[G_C]
+    b = ma_menu_box(s)
+    veil(c, moved(b, 3, 4), 0, 90)
+    pill(c, box(bx(b) - 1, by(b) - 1, bw(b) + 2, bh(b) + 2), Z_LINE, 8)
+    pill(c, b, 0x252933, 7)
+    y = by(b) + 6
+    if s[A_MENU] == 100 {
+        for i in 0 .. 17 { ma_menu_line(s, box(bx(b) + 5, y, bw(b) - 10, 24), mc_nth(MC_WAYS, i), "") y += 24 }
+        return 0
+    }
+    t = ma_menu(s[A_MENU] - 1)
+    for i in 0 .. count(t, 10) {
+        l = ma_line(t, i)
+        if l == "-" { fill(c, box(bx(b) + 12, y + 4, bw(b) - 24, 1), Z_LINE) y += 9 continue }
+        ma_menu_line(s, box(bx(b) + 5, y, bw(b) - 10, LINEHIGH), ma_part_of(l, 0), ma_part_of(l, 1))
+        y += LINEHIGH
+    }
+}
+fn ma_menu_line(s, b, t, k) {
+    g = s[A_G]
+    c = g[G_C]
+    if hot(g, b) { pill(c, b, Z_SCARLET, 5) }
+    left(c, box(bx(b) + 10, by(b), 10, bh(b)), t, Z_INK)
+    if len(k) > 0 { left(c, box(bx(b) + bw(b) - 10 - width(c, k), by(b), 10, bh(b)), k, 0xb8bdc9) }
+}
+
+# ---- Keys
+# The name of the key that was pressed, as the menus write it
+fn ma_key_name(g) {
+    v = g[G_CHAR]
+    k = g[G_KEY]
+    o = ""
+    if g[G_KEYS] & CTRL { o = "Ctrl " }
+    if g[G_KEYS] & SHIFT { o = join(o, "Shift ") }
+    if k == K_DELETE { return join(o, "Del") }
+    if k >= K_F1 and k < K_F1 + 10 { return join(o, "F", decimal(k - K_F1 + 1)) }
+    if v == '=' or v == '+' { return "Ctrl +" }
+    if v < 33 or v > 126 or g[G_KEYS] & CTRL == 0 { return "" }
+    b = bytes(1)
+    b[0] = v
+    if v >= 'a' and v <= 'z' { b[0] = v - 32 }
+    return join(o, b)
+}
+# Finds it in the menus. What it does, or ""
+fn ma_key_does(n) {
+    if len(n) == 0 { return n }
+    if n == "Ctrl Y" { return "!redo" }
+    for i in 0 .. 9 { t = ma_menu(i) for j in 0 .. count(t, 10) { l = ma_line(t, j) if ma_part_of(l, 1) == n { return ma_part_of(l, 2) } } }
+    return ""
+}

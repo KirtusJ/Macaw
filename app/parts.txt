@@ -1,0 +1,116 @@
+# Parts of the window: buttons, bars, icons
+fn ma_lit(g, b, on) {
+    c = g[G_C]
+    h = hot(g, b)
+    if on { pill(c, b, Z_SCARLET, 6) } else if h { pill(c, b, Z_RAISED, 6) }
+    return h
+}
+fn ma_button(g, b, t, on) {
+    c = g[G_C]
+    h = hot(g, b)
+    k = Z_RAISED
+    if h { k = 0x3a4050 }
+    if on { k = Z_SCARLET if h { k = 0xe23a50 } }
+    pill(c, b, k, 6)
+    centred(c, b, fitting(c, t, bw(b) - 8), Z_INK)
+    return clicked(g, b)
+}
+# One of several words, side by side. Returns which was clicked, or -1
+fn ma_choice(g, b, names, on) {
+    n = count(names, 0)
+    w = bw(b) / n
+    r = -1
+    pill(g[G_C], b, Z_RAISED, 6)
+    for i in 0 .. n {
+        a = box(bx(b) + i * w, by(b), w, bh(b))
+        if i == on { pill(g[G_C], a, Z_SCARLET, 6) } else if hot(g, a) { pill(g[G_C], a, 0x3a4050, 6) }
+        centred(g[G_C], a, fitting(g[G_C], mc_nth(names, i), w - 4), Z_INK)
+        if clicked(g, a) { r = i }
+    }
+    return r
+}
+# On or off
+fn ma_check(g, b, t, on) {
+    c = g[G_C]
+    h = hot(g, b)
+    a = box(bx(b), by(b) + (bh(b) - 16) / 2, 16, 16)
+    k = Z_RAISED
+    if h { k = 0x3a4050 }
+    if on { k = Z_SCARLET }
+    pill(c, a, k, 4)
+    if on { stroke(c, at16((bx(a) + 4) * 16, (by(a) + 8) * 16), at16((bx(a) + 7) * 16, (by(a) + 11) * 16), Z_INK | 32 << 32) stroke(c, at16((bx(a) + 7) * 16, (by(a) + 11) * 16), at16((bx(a) + 12) * 16, (by(a) + 5) * 16), Z_INK | 32 << 32) }
+    left(c, box(bx(b) + 22, by(b), bw(b) - 22, bh(b)), t, Z_INK)
+    return clicked(g, b)
+}
+# A bar with a name and a number. Pull it, or turn the wheel on it. range: the smallest | the largest << 32. Returns the number as it is now
+fn ma_bar(s, b, t, v, range) {
+    g = s[A_G]
+    c = g[G_C]
+    lo = signed(range, 32)
+    hi = sar(range, 32)
+    if pressed(g, b) { s[A_HAND] = J_BAR s[A_PRESS] = b }
+    if s[A_HAND] == J_BAR and s[A_PRESS] == b and g[G_EVENT] != 0 { v = ma_bar_at(g[G_X] - bx(b), bw(b), lo, hi) }
+    v -= wheel(g, b)
+    v = mc_within(v, lo, hi)
+    h = hot(g, b)
+    k = Z_RAISED
+    if h { k = 0x343947 }
+    pill(c, b, k, 5)
+    w = ma_bar_wide(v, bw(b), lo, hi)
+    if w > 0 {
+        old = c[C_CLIP]
+        c[C_CLIP] = common(old, box(bx(b), by(b), w, bh(b)))
+        if c[C_CLIP] != 0 { pill(c, b, 0x8c2436, 5) }
+        c[C_CLIP] = old
+    }
+    left(c, box(bx(b) + 8, by(b), bw(b), bh(b)), t, Z_INK)
+    n = ma_number(v)
+    left(c, box(bx(b) + bw(b) - 8 - width(c, n), by(b), 60, bh(b)), n, Z_INK)
+    return v
+}
+# Long bars have small steps at their beginning: the root of the way counts
+fn ma_bar_at(x, w, lo, hi) {
+    x = mc_within(x, 0, w)
+    if hi - lo <= 400 { return lo + ((hi - lo) * x + w / 2) / w }
+    return lo + (hi - lo) * x / w * x / w
+}
+fn ma_bar_wide(v, w, lo, hi) {
+    if hi == lo { return 0 }
+    if hi - lo <= 400 { return (v - lo) * w / (hi - lo) }
+    return mc_root((v - lo) * w / (hi - lo) * w)
+}
+
+# ---- Icons. Macaw paints them when it starts, with its own commands, on 24 x 24 points. Those of the tools stand in their order
+data MA_ICONS = "line 12 3 12 21 wide 1.6;line 3 12 21 12 wide 1.6;path \"M12 1 l3 4 h-6z M12 23 l3 -4 h-6z M1 12 l4 -3 v6z M23 12 l-4 -3 v6z\" #eceae3|draw edge;box 4 5 16 14 2 only wide 1.8;draw fill;box 2 3 6 6 1 #2f7fe0;box 16 15 6 6 1 #2f7fe0|smooth 5 15 3 9 9 4 17 5 21 10 17 15 9 15 7 18 9 22 wide 1.8;circle 6.5 15.5 2.6 #f2b01c|line 4 21 14 10 wide 3;path \"M17 1 l1.5 4 4 1.5 -4 1.5 -1.5 4 -1.5 -4 -4 -1.5 4 -1.5z\" #f2b01c;circle 8 5 1.4 #d7263d;circle 21 15 1.4 #2f7fe0|line 7 1 7 17 23 17 wide 2;line 1 7 17 7 17 23 wide 2|line 21 3 11 13 #f2b01c wide 3.4;path \"M11 11 c-4 0 -5 3 -5 5 0 3 -2 4 -4 4 4 3 11 2 12 -4 0 -2 -1 -5 -3 -5z\" #d7263d|path \"M9 20 l-6 -6 q-1 -1 0 -2 l9 -9 q1 -1 2 0 l7 7 q1 1 0 2 l-8 8z\" #e8879a;path \"M9 20 l-6 -6 q-1 -1 0 -2 l3 -3 9 9 -2 2z\" #eceae3;line 8 21 21 21 wide 1.6|path \"M9 11 c0 -2 -2 -3 -2 -6 a5 5 0 0 1 10 0 c0 3 -2 4 -2 6z\" #eceae3;box 4 11 16 5 1.5 #eceae3;box 4 18 16 3 1 #2fa84f|path \"M4 11 L12 3 L21 12 L12 20 Q11 21 10 20 L4 14 Q3 12.500 4 11z\" #eceae3;path \"M4.500 12 h15 l-7 7 q-1.500 1.500 -3 0z\" #2f7fe0;path \"M21 15 q3 4 0 6 q-3 -2 0 -6z\" #2f7fe0|select box 2 5 20 14;ramp 2 0 22 0 #d7263d #f2b01c #2f7fe0;select none|box 2 3 11 11 2 #2f7fe0;circle 15.5 15.5 6.5 #f2b01c|line 4 20 20 4 wide 2.6;circle 4 20 2.6 #d7263d;circle 20 4 2.6 #d7263d|path \"M4 3 h16 v5 h-2 q0 -2.500 -2 -2.500 h-2.500 v13 q0 1.500 2 1.500 v1.500 h-7 v-1.500 q2 0 2 -1.500 v-13 h-2.500 q-2 0 -2 2.500 h-2z\" #eceae3|line 4 20 13 11 #2f7fe0 wide 3.4;path \"M12 6 l6 6 1.500 -1.500 -2 -2 3 -3 a3 3 0 0 0 -4 -4 l-3 3 -2 -2z\" #eceae3|path \"M7 13 V6 a1.500 1.500 0 0 1 3 0 V3.500 a1.500 1.500 0 0 1 3 0 V5 a1.500 1.500 0 0 1 3 0 V8 a1.500 1.500 0 0 1 3 0 V15 q0 7 -6.500 7 -4 0 -6 -4 l-3 -5 q-1 -2 1 -2.500z\" #eceae3|path \"M1 12 q11 -14 22 0 q-11 14 -22 0z\" #eceae3;circle 12 12 4.6 #20232b;circle 12 12 2.2 #2f7fe0|line 3 14 21 10 #5a6170 wide 2|line 12 4 12 20 wide 2.4;line 4 12 20 12 wide 2.4|draw edge;box 3 3 12 12 2 only wide 1.8;box 9 9 12 12 2 only wide 1.8|path \"M5 7 h14 l-1.500 14 h-11z\" #eceae3;box 3 4 18 2 1 #d7263d;box 9 2 6 2 1 #d7263d|line 5 14 12 7 19 14 wide 2.4|line 5 10 12 17 19 10 wide 2.4|line 12 3 12 14 wide 2.2;line 7 10 12 15 17 10 wide 2.2;line 4 20 20 20 #f2b01c wide 2.6|box 2 4 20 16 2 #eceae3;circle 12 12 5 #20232b"
+const I_EYE = 15
+const I_BLIND = 16
+const I_PLUS = 17
+const I_COPY = 18
+const I_BIN = 19
+const I_UP = 20
+const I_DOWN = 21
+const I_MERGE = 22
+const I_MASK = 23
+const I_COUNT = 24
+fn ma_icons(m) {
+    o = bytes(I_COUNT * 2304)
+    a = 0
+    for i in 0 .. I_COUNT {
+        mc_do(m, "new 24 24 none")
+        mc_do(m, "pen 1 #eceae3")
+        mc_do(m, "draw fill")
+        e = find(MA_ICONS, '|', a)
+        while a < e { k = mc_least(find(MA_ICONS, ';', a), e) if not mc_do(m, MA_ICONS[a : k]) { log(join("icon ", decimal(i), ": ", MA_ICONS[a : k], ": ", m[M_WHY], "\n")) } a = k + 1 }
+        a = e + 1
+        paste(o, i * 2304, mc_shown(m))
+    }
+    mc_do(m, "draw fill")
+    return o
+}
+fn ma_icon(s, i, x, y) { seen(s[A_G][G_C], s[A_ICONS][i * 2304 : i * 2304 + 2304], 24, box(x, y, 24, 24)) }
+fn ma_icon_button(s, b, i, on) {
+    g = s[A_G]
+    ma_lit(g, b, on)
+    ma_icon(s, i, bx(b) + (bw(b) - 24) / 2, by(b) + (bh(b) - 24) / 2)
+    return clicked(g, b)
+}
