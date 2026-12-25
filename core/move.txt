@@ -141,7 +141,7 @@ fn mc_bend(m, how, name) {
     straight = get8(v, 0) & 65535 == 0 and get8(v, 8) & 65535 == 0
     if straight { set8(v, 32, sar(get8(v, 32) + 128, 8) << 8) set8(v, 40, sar(get8(v, 40) + 128, 8) << 8) }
     set8(v, 56, not (straight or m[M_TOOL][T_SQUARE]))
-    if mc_l(m, i, L_KIND) == K_TEXT { mc_l_set(m, i, L_KIND, K_POINTS) m[M_SAYS] = "the text became points" }
+    if mc_l(m, i, L_KIND) == K_TEXT { mc_l_set(m, i, L_KIND, K_POINTS) mc_say(m, "the text became points") }
     if mc_d(m, D_SEL) != 0 { return mc_bend_selected(m, i, v) }
     p = mc_l(m, i, L_PIECE)
     mc_dirty(m, mc_place_of(m, i))
@@ -489,4 +489,36 @@ fn mc_cover_turned(m, k, v) {
     if q == 0 { return 0 }
     host(5, "mc_alpha", mc_piece(m[M_S], c), mc_piece(m[M_S], q))
     return c
+}
+# What lies outside of the picture goes away from every layer. Whoever gives the file away gives it away, too
+fn mc_trim(m) {
+    mc_step(m, "Cut away what lies outside")
+    n = 0
+    for i in 0 .. mc_layers(m) {
+        if not mc_outside(m, i) { continue }
+        b = mc_common(mc_place_of(m, i), mc_all(m))
+        if b == 0 { b = mc_box(0, 0, 1, 1) q = mc_room(m, 4) } else { q = mc_room(m, mc_w(b) * mc_h(b) * 4) if q != 0 { mc_shape_cut(m, i, q, b) } }
+        if q == 0 { mc_cancel(m) return 0 }
+        # a text would bring back what was cut, so it is made of points from now on
+        mc_l_set(m, i, L_KIND, K_POINTS)
+        mc_put(m, i, q, b)
+        n += 1
+    }
+    if n == 0 { mc_cancel(m) mc_say(m, "nothing lies outside") return 1 }
+    mc_dirty(m, mc_all(m))
+    mc_done(m)
+    return 1
+}
+fn mc_outside(m, i) {
+    if mc_l(m, i, L_KIND) == K_ADJUST { return 0 }
+    b = mc_place_of(m, i)
+    return mc_common(b, mc_all(m)) != b
+}
+fn mc_shape_cut(m, i, q, b) {
+    d = mc_piece(m[M_S], q)
+    s = mc_points(m, i)
+    w = mc_l(m, i, L_W)
+    n = mc_w(b) * 4
+    at = ((mc_y(b) - mc_l(m, i, L_Y)) * w + mc_x(b) - mc_l(m, i, L_X)) * 4
+    for y in 0 .. mc_h(b) { paste(d, y * n, s[at + y * w * 4 : at + y * w * 4 + n]) }
 }

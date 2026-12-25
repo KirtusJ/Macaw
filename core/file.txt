@@ -1,0 +1,440 @@
+# Files. A picture with its layers is an OpenRaster file (.ora): a zip archive with a list of the layers and a PNG for each. Krita, GIMP and others open it.
+# What OpenRaster has no words for (texts, adjustments, masks) stands in it a second time, under macaw/. Others leave that away.
+use base, doc, show, move, do, packing, pixels_in, pixels_out, zip
+
+# ---- What a file is called decides what is in it
+fn mc_ends(s, t) {
+    if len(s) < len(t) { return 0 }
+    a = len(s) - len(t)
+    for i in 0 .. len(t) { c = s[a + i] if c >= 'A' and c <= 'Z' { c += 32 } if c != t[i] { return 0 } }
+    return 1
+}
+# The bytes of a file with this name, or nil and M_WHY
+fn mc_as_file(m, name) {
+    if mc_width(m) == 0 { mc_no(m, "there is no picture") return nil }
+    if mc_ends(name, ".ora") { return mc_as_ora(m) }
+    p = mc_shown(m)
+    w = mc_width(m)
+    h = mc_height(m)
+    if mc_ends(name, ".png") { return mc_png(p, w, h, not mc_solid_all(p)) }
+    if mc_ends(name, ".jpg") or mc_ends(name, ".jpeg") { return mc_jpeg(p, w, h, 92) }
+    if mc_ends(name, ".bmp") { return mc_bmp(p, w, h) }
+    mc_no(m, "the name has to end with .ora, .png, .jpg or .bmp")
+    return nil
+}
+# Writes the picture into file `name`. The host says how: mc_here_write
+fn mc_write(m, name) {
+    if len(name) == 0 { return mc_no(m, "the name of the file is missing") }
+    b = mc_as_file(m, name)
+    if kind(b) != 2 { return 0 }
+    if not mc_here_write(name, b) { return mc_no(m, "the file could not be written") }
+    return 1
+}
+# Does this kind keep layers?
+fn mc_keeps_layers(name) { return mc_ends(name, ".ora") }
+
+# ---- Opening. b: the bytes, name: for the lowest layer
+fn mc_open_file(m, b, name) {
+    if len(b) > 4 { if get4(b, 0) == 0x04034b50 { return mc_from_ora(m, b) } }
+    size = mc_read_size(b)
+    # room first: what is made while a file is read cannot be given back as long as it lies behind something that stays
+    if size != 0 { mc_reserve(m[M_S], (size & 0xffffffff) * (size >> 32) * 4) }
+    return mc_from_points(m, mc_read(b), mc_read_lost(b))
+}
+fn mc_from_points(m, r, lost) {
+    if kind(r) == 2 { return mc_no(m, r) }
+    if not mc_new(m, r[0], r[1], 0) { return 0 }
+    q = mc_room(m, r[0] * r[1] * 4)
+    if q == 0 { return 0 }
+    paste(mc_piece(m[M_S], q), 0, r[2])
+    mc_put(m, 0, q, mc_box(0, 0, r[0], r[1]))
+    mc_settle(m)
+    m[M_DIRTY] = mc_all(m)
+    if len(lost) > 0 { mc_say(m, lost) }
+    return 1
+}
+# As a new layer, in the middle
+fn mc_place_file(m, b, name) {
+    if len(b) > 4 { if get4(b, 0) == 0x04034b50 { b = mc_zip_get(b, "mergedimage.png") if kind(b) != 2 { return mc_no(m, "this file has no picture that can be placed") } } }
+    return mc_place_points(m, mc_read(b), name)
+}
+fn mc_place_points(m, r, name) {
+    if kind(r) == 2 { return mc_no(m, r) }
+    mc_step(m, "Place")
+    n = 0
+    for i in 0 .. len(name) { if name[i] == '/' { n = i + 1 } }
+    q = mc_room(m, r[0] * r[1] * 4)
+    if q == 0 or mc_layers(m) == LAYERS { mc_cancel(m) return mc_no(m, "there is no room for another layer") }
+    paste(mc_piece(m[M_S], q), 0, r[2])
+    i = mc_now(m) + 1
+    mc_layer_at(m, i, name[n : len(name)])
+    mc_put(m, i, q, mc_box(sar(mc_width(m) - r[0], 1), sar(mc_height(m) - r[1], 1), r[0], r[1]))
+    mc_dirty(m, mc_all(m))
+    mc_done(m)
+    return 1
+}
+
+# ---- Writing OpenRaster
+data MC_SVG = "src-over\0multiply\0screen\0overlay\0darken\0lighten\0color-dodge\0color-burn\0hard-light\0soft-light\0difference\0exclusion\0hue\0saturation\0color\0luminosity\0plus\0"
+fn mc_as_ora(m) {
+    z = mc_zip()
+    mc_zip_put(z, "mimetype", "image/openraster", 0)
+    p = mc_shown(m)
+    x = join(join("<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.5\" w=\"", decimal(mc_width(m)), "\" h=\""), decimal(mc_height(m)), "\">\n<stack>\n")
+    mc_zip_put(z, "stack.xml", join(x, mc_ora_layers(m), "</stack>\n</image>\n"), 1)
+    mc_ora_thumb(m, z, p)
+    mc_zip_put(z, "mergedimage.png", mc_png(p, mc_width(m), mc_height(m), 1), 0)
+    for i in 0 .. mc_layers(m) { mc_ora_layer(m, z, i) }
+    mc_zip_put(z, "macaw/layers.txt", mc_own_lines(m), 1)
+    n = 0
+    for i in 0 .. mc_layers(m) { n += mc_outside(m, i) }
+    if n > 0 { mc_say(m, "parts of this picture lie outside of its frame. They are in the file, too. `trim` cuts them away") }
+    return mc_zip_end(z)
+}
+# The layers that others understand, the highest first
+fn mc_ora_layers(m) {
+    x = ""
+    i = mc_layers(m)
+    while i > 0 {
+        i -= 1
+        if mc_l(m, i, L_KIND) == K_ADJUST { continue }
+        way = mc_nth(MC_SVG, mc_l(m, i, L_WAY))
+        if mc_has(m, i, F_HELD) and i > 0 and mc_l(m, i, L_WAY) == 0 { way = "src-atop" }
+        a = join("<layer name=\"", mc_xml(mc_name(m, i)), "\" src=\"data/layer", decimal(i))
+        a = join(a, ".png\" x=\"", mc_signed(mc_l(m, i, L_X)), "\" y=\"")
+        a = join(a, mc_signed(mc_l(m, i, L_Y)), "\" opacity=\"", mc_parts_of(mc_l(m, i, L_STRONG)))
+        a = join(a, "\" visibility=\"", mc_nth("hidden\0visible\0", mc_has(m, i, F_SEEN)), "\" composite-op=\"svg:")
+        x = join(join(x, a), way, "\"/>\n")
+    }
+    return x
+}
+fn mc_signed(v) { if v < 0 { return join("-", decimal(0 - v)) } return decimal(v) }
+# v of 255, as a number up to 1
+fn mc_parts_of(v) { if v >= 255 { return "1.0" } t = decimal(1000000 + (v * 1000000 + 127) / 255) return join("0.", t[1 : 7]) }
+fn mc_xml(s) {
+    o = ""
+    a = 0
+    for i in 0 .. len(s) {
+        c = s[i]
+        if c != '&' and c != '<' and c != '>' and c != '"' and c >= 32 { continue }
+        o = join(o, s[a : i], mc_nth("&amp;\0&lt;\0&gt;\0&quot;\0 \0", (c == '<') + 2 * (c == '>') + 3 * (c == '"') + 4 * (c < 32)))
+        a = i + 1
+    }
+    return join(o, s[a : len(s)])
+}
+# A small picture of it, at most 256 points on each side
+fn mc_ora_thumb(m, z, p) {
+    w = mc_width(m)
+    h = mc_height(m)
+    k = mc_most(mc_most(w, h), 256)
+    nw = mc_most(w * 256 / k, 1)
+    nh = mc_most(h * 256 / k, 1)
+    if nw == w and nh == h { mc_zip_put(z, "Thumbnails/thumbnail.png", mc_png(p, w, h, 1), 0) return 0 }
+    d = bytes(nw * nh * 4)
+    n = bytes(64)
+    set8(n, 0, w) set8(n, 8, h)
+    for y in 0 .. nh { set8(n, 16, y * h * 256 / nh) set8(n, 24, (y + 1) * h * 256 / nh) mc_smaller_row(d[y * nw * 4 : (y + 1) * nw * 4], p, n, w * 256) }
+    mc_zip_put(z, "Thumbnails/thumbnail.png", mc_png(d, nw, nh, 1), 0)
+}
+# The points of a layer. With a mask: once as others shall see it, and once without
+fn mc_ora_layer(m, z, i) {
+    if mc_l(m, i, L_KIND) == K_ADJUST { mc_ora_mask(m, z, i) return 0 }
+    p = mc_points(m, i)
+    w = mc_l(m, i, L_W)
+    h = mc_l(m, i, L_H)
+    if mc_l(m, i, L_MASK) == 0 { mc_zip_put(z, join("data/layer", decimal(i), ".png"), mc_png(p, w, h, 1), 0) return 0 }
+    mc_zip_put(z, join("macaw/whole", decimal(i), ".png"), mc_png(p, w, h, 1), 0)
+    q = join(p)
+    for y in 0 .. h { mc_mask_on_row(m, q[y * w * 4 : (y + 1) * w * 4], i, y + mc_l(m, i, L_Y)) }
+    mc_zip_put(z, join("data/layer", decimal(i), ".png"), mc_png(q, w, h, 1), 0)
+    mc_ora_mask(m, z, i)
+}
+fn mc_mask_on_row(m, d, i, y) {
+    c = mc_row(m, R_COVER, len(d) / 4)
+    mc_empty(c)
+    b = mc_common(mc_box(mc_l(m, i, L_X), y, len(c), 1), mc_all(m))
+    if b != 0 { a = y * mc_width(m) + mc_x(b) paste(c, mc_x(b) - mc_l(m, i, L_X), mc_piece(m[M_S], mc_l(m, i, L_MASK))[a : a + mc_w(b)]) }
+    host(5, "mc_fade", d, c, 255)
+}
+# A mask is a PNG that is white where the layer is seen
+fn mc_ora_mask(m, z, i) {
+    k = mc_l(m, i, L_MASK)
+    if k == 0 { return 0 }
+    c = mc_piece(m[M_S], k)
+    d = bytes(len(c) * 4)
+    host(5, "mc_ink", d, c, 0xffffffff)
+    mc_zip_put(z, join("macaw/mask", decimal(i), ".png"), mc_png(d, mc_width(m), mc_height(m), 1), 0)
+}
+# A line for each layer, the lowest first: kind, flags, opacity, way, eight numbers, name, words
+fn mc_own_lines(m) {
+    o = join("macaw 1 ", decimal(mc_layers(m)), " ", decimal(mc_now(m)), "\n")
+    for i in 0 .. mc_layers(m) {
+        l = join(decimal(mc_l(m, i, L_KIND)), " ", decimal(mc_l(m, i, L_FLAGS)), " ", join(decimal(mc_l(m, i, L_STRONG)), " ", decimal(mc_l(m, i, L_WAY))))
+        for k in 0 .. 8 { l = join(l, " ", mc_signed(mc_l(m, i, L_P + k * 8))) }
+        o = join(o, l, join(" \"", mc_quoted(mc_name(m, i)), "\" \"", mc_quoted(mc_text(m, i))), "\"\n")
+    }
+    return o
+}
+fn mc_quoted(s) {
+    o = bytes(len(s) * 2)
+    n = 0
+    for i in 0 .. len(s) { c = s[i] if c == 10 or c == '"' or c == 92 { o[n] = 92 n += 1 if c == 10 { c = 'n' } } o[n] = c n += 1 }
+    return o[0 : n]
+}
+
+# ---- Reading OpenRaster. Everything in it can be wrong: every number is cut to what is possible, and every missing part has an answer
+fn mc_from_ora(m, b) {
+    t = mc_zip_get(b, "stack.xml")
+    if kind(t) != 2 { return mc_no(m, "this archive is no OpenRaster picture, or it is damaged") }
+    i = mc_tag_at(t, "image", 0)
+    if i < 0 { return mc_no(m, "the list of layers is damaged") }
+    w = mc_attr_number(t, i, "w", 0)
+    h = mc_attr_number(t, i, "h", 0)
+    if w < 1 or h < 1 or w > SIDE or h > SIDE { return mc_no(m, "a side has to be between 1 and 16384 points") }
+    if not mc_new(m, w, h, 0) { return 0 }
+    o = mc_zip_get(b, "macaw/layers.txt")
+    ok = 0
+    if kind(o) == 2 { ok = mc_from_own(m, b, t, o) }
+    if not ok { ok = mc_from_stack(m, b, t) }
+    if not ok { set8(m[M_D], D_W, 0) set8(m[M_D], D_H, 0) if kind(m[M_WHY]) == 0 { mc_no(m, "the layers cannot be read") } return 0 }
+    mc_settle(m)
+    m[M_FIRST] = 0 m[M_AT] = 0 m[M_LAST] = 0 m[M_TOUCHED] = 0
+    m[M_DIRTY] = mc_all(m)
+    return 1
+}
+# Where the tag <name begins, from place i on, or -1. A closing one has its / in the name
+fn mc_tag_at(t, name, i) {
+    loop {
+        i = find(t, '<', i)
+        if i + 1 + len(name) >= len(t) { return -1 }
+        if t[i + 1 : mc_least(i + 4, len(t))] == "!--" { i = mc_after(t, "-->", i) continue }
+        if t[i + 1 : i + 1 + len(name)] == name { c = t[i + 1 + len(name)] if c <= ' ' or c == '/' or c == '>' { return i } }
+        i += 1
+    }
+}
+fn mc_after(t, s, i) { loop { i = find(t, s[0], i) if i + len(s) > len(t) { return len(t) } if t[i : i + len(s)] == s { return i + len(s) } i += 1 } }
+# What the tag at i says for this name, or nil
+fn mc_attr(t, i, name) {
+    e = i + 1
+    while e < len(t) {
+        c = t[e]
+        if c == '>' { return nil }
+        if c == '"' or c == 39 { e = find(t, c, e + 1) + 1 continue }
+        n = len(name)
+        if t[e - 1] <= ' ' and e + n + 2 < len(t) {
+            if t[e : e + n] == name {
+                k = e + n
+                while k < len(t) { if t[k] > ' ' and t[k] != '=' { break } k += 1 }
+                if k < len(t) and k > e + n { q = t[k] if q == '"' or q == 39 { return t[k + 1 : mc_least(find(t, q, k + 1), len(t))] } }
+            }
+        }
+        e += 1
+    }
+    return nil
+}
+fn mc_attr_number(t, i, name, other) { a = mc_attr(t, i, name) if kind(a) != 2 { return other } return mc_number_in(a, 1, other) }
+# A number with what can stand behind its point, times by. Anything else is `other`
+fn mc_number_in(a, by, other) {
+    n = 0
+    while n < len(a) { if a[n] != '-' and a[n] != '+' and a[n] != '.' and (a[n] < '0' or a[n] > '9') { break } n += 1 }
+    # few digits are enough
+    k = mc_least(find(a[0 : n], '.', 0) + 7, n)
+    if not mc_is_number(a[0 : k]) { return other }
+    return mc_worth(a[0 : k], by)
+}
+fn mc_unxml(s) {
+    o = bytes(len(s))
+    n = 0
+    i = 0
+    while i < len(s) {
+        c = s[i]
+        if c == '&' {
+            e = find(s, ';', i)
+            if e < len(s) and e - i < 8 {
+                k = mc_which("amp\0lt\0gt\0quot\0apos\0", s[i + 1 : e])
+                if k >= 0 { o[n] = "&<>\"'"[k] n += 1 i = e + 1 continue }
+            }
+        }
+        o[n] = c
+        n += 1
+        i += 1
+    }
+    return o[0 : n]
+}
+# The layers as everybody writes them. Groups are taken apart: their place and opacity go to what is in them
+fn mc_from_stack(m, b, t) {
+    s = bytes(17 * 32 + 8)
+    set8(s, 0, 0) set8(s, 8, 0) set8(s, 16, 1000000) set8(s, 24, 1)
+    deep = 0
+    n = 0
+    i = 0
+    groups = 0
+    while i < len(t) {
+        i = find(t, '<', i)
+        if i + 7 > len(t) { break }
+        if t[i : i + 4] == "<!--" { i = mc_after(t, "-->", i) continue }
+        if t[i : i + 7] == "</stack" { if deep > 0 { deep -= 1 } }
+        if mc_tag_here(t, i, "stack") { if deep == 16 { return mc_no(m, "there are too many groups inside of each other") } deep += 1 groups += 1 mc_group_in(t, i, s, deep) if mc_tag_closed(t, i) { deep -= 1 } }
+        if mc_tag_here(t, i, "layer") {
+            if n == LAYERS { return mc_no(m, "there can be 64 layers, and this picture has more") }
+            set8(s, 544, i | n << 32 | deep << 48)
+            if not mc_layer_in(m, b, t, s) { return 0 }
+            n += 1
+        }
+        i += 1
+    }
+    if n == 0 { return mc_no(m, "this picture has no layers") }
+    # the empty one that a new picture has
+    mc_layer_gone(m, 0)
+    set8(m[M_D], D_NOW, n - 1)
+    if groups > 1 { mc_say(m, "the groups of this picture were taken apart") }
+    return 1
+}
+fn mc_tag_here(t, i, name) { n = i + 1 + len(name) if n >= len(t) { return 0 } return t[i + 1 : n] == name and (t[n] <= ' ' or t[n] == '>' or t[n] == '/') }
+fn mc_tag_closed(t, i) { e = find(t, '>', i) return e < len(t) and t[mc_least(e, len(t)) - 1] == '/' }
+# What a group brings: 32 bytes each: x, y, opacity in millionths, whether it is seen
+fn mc_group_in(t, i, s, deep) {
+    a = deep * 32
+    set8(s, a, mc_within(get8(s, a - 32) + mc_attr_number(t, i, "x", 0), -30000, 30000))
+    set8(s, a + 8, mc_within(get8(s, a - 24) + mc_attr_number(t, i, "y", 0), -30000, 30000))
+    set8(s, a + 16, get8(s, a - 16) * mc_opacity_in(t, i) / 1000000)
+    set8(s, a + 24, get8(s, a - 8) and not mc_hidden_in(t, i))
+}
+fn mc_opacity_in(t, i) { a = mc_attr(t, i, "opacity") if kind(a) != 2 { return 1000000 } return mc_within(mc_number_in(a, 1000000, 1000000), 0, 1000000) }
+fn mc_hidden_in(t, i) { a = mc_attr(t, i, "visibility") if kind(a) != 2 { return 0 } return a == "hidden" }
+# One layer. The first in the list is the highest, so each comes in above the empty one and below the others
+# s: what the groups bring, and behind it where the tag is | how many layers there are << 32 | how deep it lies << 48
+fn mc_layer_in(m, b, t, s) {
+    w = get8(s, 544)
+    i = w & 0xffffffff
+    g = (w >> 48) * 32
+    if not mc_layer_read(m, b, mc_attr(t, i, "src"), 1) { return 0 }
+    x = mc_within(get8(s, g) + mc_attr_number(t, i, "x", 0), -32000, 32000)
+    y = mc_within(get8(s, g + 8) + mc_attr_number(t, i, "y", 0), -32000, 32000)
+    mc_l_set(m, 1, L_X, x)
+    mc_l_set(m, 1, L_Y, y)
+    a = mc_attr(t, i, "name")
+    if kind(a) == 2 { mc_name_set(m, 1, mc_unxml(a)) }
+    mc_l_set(m, 1, L_STRONG, mc_over_(get8(s, g + 16) * mc_opacity_in(t, i) / 1000000 * 255, 1000000))
+    if mc_hidden_in(t, i) or not get8(s, g + 24) { mc_l_set(m, 1, L_FLAGS, 0) }
+    a = mc_attr(t, i, "composite-op")
+    if kind(a) == 2 {
+        if len(a) > 4 { if a[0 : 4] == "svg:" { a = a[4 : len(a)] } }
+        if a == "src-atop" { mc_l_set(m, 1, L_FLAGS, mc_l(m, 1, L_FLAGS) | F_HELD) }
+        mc_l_set(m, 1, L_WAY, mc_most(mc_which(MC_SVG, a), 0))
+    }
+    return 1
+}
+# The points of the file `src` as a new layer at place k
+fn mc_layer_read(m, b, src, k) {
+    if kind(src) != 2 { return mc_no(m, "a layer has no file") }
+    d = mc_zip_get(b, src)
+    if kind(d) != 2 { return mc_no(m, "the file of a layer is missing or damaged") }
+    size = mc_read_size(d)
+    if size != 0 { mc_reserve(m[M_S], (size & 0xffffffff) * (size >> 32) * 4) }
+    return mc_layer_from(m, mc_read(d), k)
+}
+fn mc_layer_from(m, r, k) {
+    if kind(r) == 2 { return mc_no(m, r) }
+    q = mc_room(m, r[0] * r[1] * 4)
+    if q == 0 { return 0 }
+    paste(mc_piece(m[M_S], q), 0, r[2])
+    mc_layer_at(m, k, "Layer")
+    mc_put(m, k, q, mc_box(0, 0, r[0], r[1]))
+    return 1
+}
+# The layers as Macaw writes them. If anything in it does not fit, the list for everybody counts
+fn mc_from_own(m, b, t, o) {
+    r = mc_line(o[0 : find(o, 10, 0)])
+    if mc_word(r) != "macaw" or mc_num(r, 1, 0) != 1 { return 0 }
+    n = mc_num(r, 1, 0)
+    now_ = mc_num(r, 1, 0)
+    if n < 1 or n > LAYERS or now_ < 0 or now_ >= n { return 0 }
+    at = find(o, 10, 0) + 1
+    for i in 0 .. n {
+        if at >= len(o) { mc_all_gone(m) return 0 }
+        e = mc_least(find(o, 10, at), len(o))
+        if not mc_own_layer(m, b, t, mc_line(join(decimal(i), " ", o[at : e]))) { mc_all_gone(m) return 0 }
+        at = e + 1
+    }
+    mc_layer_gone(m, 0)
+    set8(m[M_D], D_NOW, now_)
+    m[M_WHY] = nil
+    return 1
+}
+fn mc_all_gone(m) { while mc_layers(m) > 1 { mc_layer_gone(m, 1) } m[M_WHY] = nil }
+fn mc_own_layer(m, b, t, r) {
+    i = mc_num(r, 1, 0)
+    k = mc_num(r, 1, -1)
+    f = mc_num(r, 1, 0)
+    strong = mc_num(r, 1, 255)
+    way = mc_num(r, 1, 0)
+    if k < 0 or k > 2 { return 0 }
+    j = i + 1
+    if k == K_ADJUST { mc_layer_at(m, j, "") } else {
+        # where it lies stands in the other list
+        s = mc_src_at(t, i)
+        if s < 0 { return 0 }
+        d = join("macaw/whole", decimal(i), ".png")
+        if kind(mc_zip_get(b, d)) != 2 { d = mc_attr(t, s, "src") }
+        if not mc_layer_read(m, b, d, j) { return 0 }
+        mc_l_set(m, j, L_X, mc_within(mc_attr_number(t, s, "x", 0), -32000, 32000))
+        mc_l_set(m, j, L_Y, mc_within(mc_attr_number(t, s, "y", 0), -32000, 32000))
+    }
+    mc_l_set(m, j, L_KIND, k)
+    mc_l_set(m, j, L_FLAGS, f & 31)
+    mc_l_set(m, j, L_STRONG, mc_within(strong, 0, 255))
+    mc_l_set(m, j, L_WAY, mc_within(way, 0, 16))
+    if i == 0 { mc_l_set(m, j, L_FLAGS, f & 31 & -3) }
+    if not mc_own_numbers(m, r, j) { return 0 }
+    mc_name_set(m, j, mc_word(r))
+    mc_text_set(m, j, mc_word(r))
+    return mc_mask_read(m, b, i)
+}
+# The tag of data/layer<i>.png, or -1
+fn mc_src_at(t, i) {
+    w = join("data/layer", decimal(i), ".png")
+    k = 0
+    loop {
+        k = mc_tag_at(t, "layer", k)
+        if k < 0 { return -1 }
+        a = mc_attr(t, k, "src")
+        if kind(a) == 2 { if a == w { return k } }
+        k += 1
+    }
+}
+# The eight numbers, cut to what each kind can be
+fn mc_own_numbers(m, r, j) {
+    k = mc_l(m, j, L_KIND)
+    for i in 0 .. 8 { mc_l_set(m, j, L_P + i * 8, mc_num(r, 1, 0)) }
+    a = L_P
+    if k == K_ADJUST {
+        n = mc_l(m, j, a)
+        if n < 0 or n > 9 { return 0 }
+        for i in 1 .. 8 { v = mc_l(m, j, a + i * 8) if v < -16777216 or v > 16777216 { return 0 } }
+        if n == A_LEVELS { if mc_l(m, j, a + 24) < 1 or mc_l(m, j, a + 48) < 0 or mc_l(m, j, a + 48) > 3 { return 0 } }
+        if n == A_STEPS { if mc_l(m, j, a + 8) < 2 or mc_l(m, j, a + 8) > 256 { return 0 } }
+        if n == A_CURVE { for i in 1 .. 5 { v = mc_l(m, j, a + i * 8) if v < 0 or v > 65535 { return 0 } } if mc_far(mc_l(m, j, a + 40)) > 255 or mc_far(mc_l(m, j, a + 48)) > 255 { return 0 } }
+        return 1
+    }
+    if k == K_TEXT {
+        if mc_l(m, j, a) < 16 or mc_l(m, j, a) > 32000 or mc_far(mc_l(m, j, a + 8)) > 1 << 24 or mc_far(mc_l(m, j, a + 16)) > 1 << 24 { return 0 }
+        if mc_far(mc_l(m, j, a + 24)) > 2000 or mc_l(m, j, a + 32) < 0 or mc_l(m, j, a + 32) > 2 or mc_l(m, j, a + 40) < 10 or mc_l(m, j, a + 40) > 1000 { return 0 }
+        mc_l_set(m, j, a + 48, mc_l(m, j, a + 48) & 0xffffffff)
+        mc_l_set(m, j, a + 56, mc_l(m, j, a + 56) & 0xffff03)
+    }
+    return 1
+}
+fn mc_mask_read(m, b, i) {
+    d = mc_zip_get(b, join("macaw/mask", decimal(i), ".png"))
+    if kind(d) != 2 { return 1 }
+    if mc_read_size(d) != mc_width(m) | mc_height(m) << 32 { return 0 }
+    mc_reserve(m[M_S], mc_width(m) * mc_height(m))
+    p = mc_read(d)
+    if kind(p) == 2 { return 0 }
+    c = mc_cover_new(m)
+    if c == 0 { return 0 }
+    host(5, "mc_alpha", mc_piece(m[M_S], c), p[2])
+    mc_l_set(m, i + 1, L_MASK, c)
+    return 1
+}

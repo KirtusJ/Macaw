@@ -265,7 +265,7 @@ fn mc_mix(d: write u32[n], n, s: read u32[m], m, c: read u8[k], k)
     return
 
 # Every point is there completely
-fn mc_solid(d: write u32[n], n)
+fn mc_opaque(d: write u32[n], n)
     i = 0
   link more
     if i >= n -> done

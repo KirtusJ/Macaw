@@ -97,7 +97,7 @@ fn mc_onto(m, d, t, way) {
     if way == 0 { host(5, "mc_atop", d, t) return 0 }
     c = mc_row(m, R_COVER, len(d) / 4)
     host(5, "mc_alpha", c, d)
-    host(5, "mc_solid", d)
+    host(5, "mc_opaque", d)
     host(5, "mc_blend", d, t, way)
     host(5, "mc_fade", d, c, 255)
 }
@@ -106,7 +106,7 @@ fn mc_adjust_on(m, i, d, xy) {
     t = mc_row(m, R_LAYER, len(d))
     paste(t, 0, d)
     mc_adjusted(m, i, t, xy)
-    host(5, "mc_solid", t)
+    host(5, "mc_opaque", t)
     mc_faded(m, i, t, xy)
     mc_onto(m, d, t, mc_l(m, i, L_WAY))
 }

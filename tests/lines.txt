@@ -1,5 +1,5 @@
 # For tests: does the lines of a file and gives the picture, 800 x 600 or whatever it is
-use base, doc, show, adjust, tools, paint, path, letters, filter, move, do, act, here_not
+use base, doc, show, adjust, tools, paint, path, letters, filter, move, do, act, file, here_not
 fn main(lines, all) {
     m = mc_begin_all(1 << 30, 1 << 26)
     m[M_TOOL] = mc_tools() m[M_STROKE] = mc_strokes() m[M_PATH] = mc_paths()

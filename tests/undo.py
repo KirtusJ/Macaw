@@ -2,16 +2,24 @@
 # HUMBOLDT is the command that tools/make.sh made. A plain list of commands with random numbers, some of them wrong on purpose
 import os, random, shutil, struct, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__)); top = os.path.dirname(here); tmp = os.path.join(top, 'build', 't')
+CORE = 'base doc show adjust tools paint path letters filter move do act packing pixels_in pixels_out zip file'.split()
 def ready():
     os.makedirs(tmp, exist_ok=True)
-    for d in ('core', 'tests'):
-        for f in os.listdir(os.path.join(top, d)):
-            if f.endswith('.txt') and not f.endswith('_.txt'): shutil.copy(os.path.join(top, d, f), tmp)
     fs = [open(os.path.join(top, 'fonts', f), 'rb').read() for f in ('IBMPlexSans-Regular.ttf', 'IBMPlexSans-SemiBold.ttf', 'IBMPlexMono-Regular.ttf', 'IBMPlexSerif-Medium.ttf')]
     open(os.path.join(tmp, 'fonts.bin'), 'wb').write(b''.join(struct.pack('<I', len(f)) for f in fs) + bytes(4) + b''.join(fs))
+def made(humboldt, program):
+    """The core, what it needs from outside, and the program, in one text (tools/gather.txt) and then in one checked file"""
+    t = open(os.path.join(top, 'tests', program)).read(); more = [w + '.txt' for w in ('here_not', 'here_is') if w in t.split('\n')[0:9][[l.startswith('use') for l in t.split('\n')[0:9]].index(True)]]
+    names = ','.join([f'core/{c}.txt' for c in CORE] + ['tests/' + w for w in more] + ['tests/' + program]); one = os.path.join(tmp, 'one_' + program)
+    for w in (['run', 'tools/gather.txt', '=' + names, '--read', '.', '--steps', '100000000000', '--output', one], ['make', one, one[:-4] + '.hb']):
+        r = subprocess.run([humboldt] + w, cwd=top, capture_output=True, text=True)
+        if r.returncode: sys.exit(r.stdout[-600:] + r.stderr[-600:])
+    return one[:-4] + '.hb'
+MADE = {}
 def run(humboldt, program, lines, out='/dev/null', more=()):
     f = os.path.join(tmp, 'lines.mac'); open(f, 'w').write(lines)
-    return subprocess.run([humboldt, 'run', os.path.join(tmp, program), f, os.path.join(tmp, 'fonts.bin'), '--allow', 'functions', '--allow', 'log', '--memory', '1500000000', '--steps', '1000000000000', '--output', out, *more], capture_output=True, text=True)
+    if program not in MADE: MADE[program] = made(humboldt, program)
+    return subprocess.run([humboldt, 'run', MADE[program], f, os.path.join(tmp, 'fonts.bin'), '--allow', 'functions', '--allow', 'log', '--memory', '1500000000', '--steps', '1000000000000', '--output', out, *more], capture_output=True, text=True)
 R = random.Random()
 W = H = 100
 def n(a, b): return str(R.randint(min(a, b), max(a, b)))

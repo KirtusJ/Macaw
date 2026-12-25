@@ -1,0 +1,3 @@
+# For tests that need files: the folder that --read and --write name
+fn mc_here_read(f) { return read(f) }
+fn mc_here_write(f, b) { return write(f, b) }

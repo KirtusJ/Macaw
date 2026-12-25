@@ -430,6 +430,7 @@ fn mc_do_move(m, r, k) {
         return mc_bend(m, v, "Mirror")
     }
     if k == V_CROP { return mc_do_crop(m, r) }
+    if k == V_TRIM { return mc_trim(m) }
     w = mc_width(m)
     h = mc_height(m)
     x = 0 y = 0
@@ -610,7 +611,7 @@ fn mc_do_rest(m, r, k) {
         if done == 0 { return mc_no(m, mc_nth("there is nothing to undo\0there is nothing to do again\0", k - V_UNDO)) }
         return 1
     }
-    if k == V_INFO { m[M_SAYS] = mc_described(m) return 1 }
+    if k == V_INFO { mc_say(m, mc_described(m)) return 1 }
     mc_step(m, mc_nth("Opacity\0How it meets\0", k - V_OPACITY))
     if k == V_OPACITY { v = mc_num(r, 255, -1) if v < 0 { return mc_ended(m, mc_need(m, "hundredths: opacity 60")) } mc_l_set(m, i, L_STRONG, mc_within(mc_over_(v, 100), 0, 255)) }
     if k == V_WAY { v = mc_which(MC_WAYS, mc_word(r)) if v < 0 { return mc_ended(m, mc_need(m, "one of: normal multiply screen overlay darken lighten dodge burn hard soft difference exclusion hue saturation color luminosity plus")) } mc_l_set(m, i, L_WAY, v) }

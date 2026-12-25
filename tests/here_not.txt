@@ -1,5 +1,3 @@
 # For tests that need no files
-fn mc_write(m, f) { return mc_no(m, "not here") }
-fn mc_open_file(m, b, f) { return mc_no(m, "not here") }
-fn mc_place_file(m, b, f) { return mc_no(m, "not here") }
 fn mc_here_read(f) { return nil }
+fn mc_here_write(f, b) { return 0 }

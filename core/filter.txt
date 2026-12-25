@@ -22,7 +22,7 @@ fn mc_filter_end(m, i, q) {
         for y in 0 .. mc_l(m, i, L_H) {
             a = y * w * 4
             paste(o, 0, p[a : a + w * 4])
-            if firm { host(5, "mc_alpha", c, o) host(5, "mc_solid", d[a : a + w * 4]) host(5, "mc_fade", d[a : a + w * 4], c, 255) }
+            if firm { host(5, "mc_alpha", c, o) host(5, "mc_opaque", d[a : a + w * 4]) host(5, "mc_fade", d[a : a + w * 4], c, 255) }
             if k != 0 { mc_sel_on_row(m, c, y + mc_l(m, i, L_Y), mc_l(m, i, L_X)) host(5, "mc_mix", o, d[a : a + w * 4], c) paste(d, a, o) }
         }
     }

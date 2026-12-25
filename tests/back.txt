@@ -1,6 +1,6 @@
 # Does lines of commands and looks after each: is the picture that was put together from changed parts the same as one put together anew?
 # Then back through all steps and forward again: is each picture the one it was?
-use base, doc, show, adjust, tools, paint, path, letters, filter, move, do, act, here_not
+use base, doc, show, adjust, tools, paint, path, letters, filter, move, do, act, file, here_not
 fn sum(b) {
     h = 0x1234567
     i = 0

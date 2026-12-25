@@ -130,6 +130,8 @@ fn mc_chunk(s, size) {
     s[S_COUNT] = s[S_COUNT] + 1
     return 1
 }
+# Makes sure that there is room for n bytes in one piece, before something is made that would lie behind it
+fn mc_reserve(s, n) { size = mc_most(n, 1) + 4095 & -4096 if mc_hole(s, size) < 0 { mc_chunk(s, size) } }
 # Room for one more block at place i
 fn mc_open(s, i) { b = s[S_BLOCKS] n = s[S_COUNT] paste(b, i * 32 + 32, b[i * 32 : n * 32]) s[S_COUNT] = n + 1 }
 fn mc_close(s, i) { b = s[S_BLOCKS] n = s[S_COUNT] paste(b, i * 32, b[i * 32 + 32 : n * 32]) s[S_COUNT] = n - 1 }

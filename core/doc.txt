@@ -59,6 +59,7 @@ const M_PATH = 19       # see path.txt
 const M_FONTS = 20
 const M_SAYS = 21       # what a command answers
 const M_FRESH = 22      # for each piece: 1 it was made in this step, 2 it belongs to the program. Both are not swept
+const M_TEXTS = 23      # room for what M_WHY and M_SAYS say
 const M_SIZE_ = 24
 const STEPS = 1024
 const TILE = 64
@@ -77,6 +78,7 @@ fn mc_begin_all(most, ring) {
     m[M_TABLES] = bytes(LAYERS * 1032)
     m[M_FRESH] = bytes(PIECES)
     for i in M_FIRST .. M_LAST + 1 { m[i] = 0 }
+    m[M_TEXTS] = bytes(34816)
     m[M_WHOSE] = 0
     m[M_SEEN] = 0
     m[M_DIRTY] = 0
@@ -84,7 +86,10 @@ fn mc_begin_all(most, ring) {
     m[M_TOUCHED] = 0
     return m
 }
-fn mc_no(m, why) { m[M_WHY] = why return 0 }
+# Why something did not work, and what else there is to say. Both lie in a room of their own: something new in an old list would keep everything that was made before it
+fn mc_no(m, why) { m[M_WHY] = mc_put_text(m, why, 0) return 0 }
+fn mc_say(m, t) { m[M_SAYS] = mc_put_text(m, t, 1024) return 1 }
+fn mc_put_text(m, t, at) { n = mc_least(len(t), 1024 + at * 31) paste(m[M_TEXTS], at, t[0 : n]) return m[M_TEXTS][at : at + n] }
 fn mc_d(m, i) { return get8(m[M_D], i) }
 fn mc_width(m) { return get8(m[M_D], D_W) }
 fn mc_height(m) { return get8(m[M_D], D_H) }
@@ -130,7 +135,7 @@ fn mc_new(m, w, h, colour) {
     m[M_SEEN] = 0
     mc_sweep(m)
     p = mc_take(m[M_S], w * h * 4, 1)
-    if p == 0 { return mc_no(m, "there is not enough memory for a picture of this size") }
+    if p == 0 { set8(d, D_W, 0) set8(d, D_H, 0) return mc_no(m, "there is not enough memory for a picture of this size") }
     m[M_SEEN] = p
     i = mc_layer_new(m, "Background")
     if i < 0 { return 0 }
