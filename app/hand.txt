@@ -134,7 +134,10 @@ fn ma_drag(s, x, y) {
     h = s[W_HAND]
     if h == J_STROKE {
         mc_stroke_to(m, ma_px(s, x), ma_py(s, y))
-        if s[W_MANY] < 8000 { ma_place(s, s[W_MANY], m[M_STROKE][P_X], m[M_STROKE][P_Y]) s[W_MANY] = s[W_MANY] + 1 }
+        ma_place(s, s[W_MANY], m[M_STROKE][P_X], m[M_STROKE][P_Y])
+        s[W_MANY] = s[W_MANY] + 1
+        # a stroke without end becomes two
+        if s[W_MANY] >= 20000 { mc_stroke_end(m) ma_stroke_logged(s) return ma_stroke_begins(s, ma_px(s, x), ma_py(s, y)) }
         s[W_WASX] = m[M_STROKE][P_X]
         s[W_WASY] = m[M_STROKE][P_Y]
         # more is waiting: first follow the hand, then show it
@@ -151,7 +154,7 @@ fn ma_drag(s, x, y) {
         return 0
     }
     if h == J_LASSO {
-        if s[W_MANY] < 8000 { ma_place(s, s[W_MANY], ma_px(s, x), ma_py(s, y)) s[W_MANY] = s[W_MANY] + 1 }
+        if s[W_MANY] < 20000 { ma_place(s, s[W_MANY], ma_px(s, x), ma_py(s, y)) s[W_MANY] = s[W_MANY] + 1 }
         i = s[W_MANY] - 2
         ma_part_shown(s, ma_box_of(mc_least(x, s[W_OLDX]) - 6, mc_least(y, s[W_OLDY]) - 6, mc_most(x, s[W_OLDX]) + 6, mc_most(y, s[W_OLDY]) + 6))
         s[W_OLDX] = x
@@ -218,7 +221,7 @@ fn ma_drag_box(s, a, b) {
 }
 fn ma_shape_tail(s) {
     t = s[W_M][M_TOOL]
-    if t[T_FILL] == 1 { return join(" 0 ", ma_hex(t[T_COLOUR])) }
+    if t[T_FILL] == 1 { return join(" ", ma_hex(t[T_COLOUR])) }
     e = join(" edge ", ma_hex(t[T_EDGE]), " ", ma_sixteenth(t[T_PEN]))
     if t[T_FILL] == 2 { return join(e, " only") }
     return join(" ", ma_hex(t[T_COLOUR]), e)
@@ -287,7 +290,7 @@ fn ma_places(s, n) {
 fn ma_stroke_logged(s) {
     t = s[W_M][M_TOOL]
     n = s[W_MANY]
-    ma_log(s, join(join("brush ", ma_sixteenth(t[T_SIZE]), " ", decimal(t[T_HARD])), join(" ", decimal(mc_over_(t[T_STRONG] * 100, 255)), " ", decimal(t[T_FLOW]))))
+    ma_log_tools(s)
     w = "erase"
     if s[W_TOOL] == U_BRUSH { w = join("stroke ", ma_hex(t[T_COLOUR])) }
     if s[W_TOOL] == U_CLONE { w = join("clone ", ma_number(sar(s[W_FROM] << 32, 32)), " ", ma_number(sar(s[W_FROM], 32))) }

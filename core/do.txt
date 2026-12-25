@@ -410,7 +410,7 @@ fn mc_set(m, t, i, w) {
         if v < 0 or i != 11 and i != 12 and i != 15 and mc_which(MC_YES, w) < 0 { return mc_no(m, join("`", w[0 : mc_least(len(w), 30)], "` is not known here")) }
     }
     if i == 0 { t[T_HARD] = mc_within(v, 0, 100) }
-    if i == 1 { t[T_STRONG] = mc_within(mc_over_(v * 255, 100), 0, 255) }
+    if i == 1 { if mc_is_number(w) { v = mc_worth(w, 255) } else { v = v * 25500 } t[T_STRONG] = mc_within(mc_over_(v, 100), 0, 255) }
     if i == 2 { t[T_FLOW] = mc_within(v, 1, 100) }
     if i == 3 { t[T_SPACE] = mc_within(v, 1, 500) }
     if i == 4 { t[T_ROUND] = mc_within(v, 5, 100) }

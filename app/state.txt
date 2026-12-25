@@ -46,7 +46,10 @@ const W_PRESS = 43      # which bar is being pulled: its box
 const W_TALK = 44       # Taylor: see taylor.txt
 const W_CLIP = 45       # what was copied out of a picture
 const W_ROOM = 46       # room for the line at the bottom: a new text in an old list would keep everything that was made before it
-const W_COUNT = 47
+const W_HELD = 47       # what the hand held at the last command in the log
+const W_WHOLE = 48      # 1: the log tells everything since the picture was new or opened
+const W_BASE = 49       # the file it was opened from, or nil
+const W_COUNT = 50
 
 # The tools, in the order of the bar on the left
 const U_MOVE = 0
@@ -100,10 +103,12 @@ const BOTTOM = 26
 fn ma_view(s) { g = s[W_G] return box(LEFT, TOP + OPTIONS, g[G_WIDE] - LEFT - RIGHT, g[G_HIGH] - TOP - OPTIONS - BOTTOM) }
 fn ma_say(s, t) { n = mc_least(len(t), 1000) paste(s[W_ROOM], 0, t[0 : n]) s[W_SAYS] = s[W_ROOM][0 : n] s[W_BAD] = 0 }
 fn ma_number(n) { if n < 0 { return join("-", decimal(0 - n)) } return decimal(n) }
-# 1/256 points as text with two digits behind the point
+# 1/256 points as text, with as many digits behind the point as the way back needs
 fn ma_part(v) {
-    w = mc_far(v) * 100 / 256
-    o = join(decimal(w / 100), ".", two_digits(w % 100))
+    w = mc_over_(mc_far(v) * 1000, 256)
+    o = decimal(w / 1000)
+    w = w % 1000
+    if w > 0 { t = decimal(1000 + w) n = 4 while t[n - 1] == '0' { n -= 1 } o = join(o, ".", t[1 : n]) }
     if v < 0 { return join("-", o) }
     return o
 }
@@ -113,6 +118,7 @@ fn ma_hex(c) { h = "0123456789abcdef" o = bytes(7) o[0] = '#' for i in 0 .. 6 { 
 fn ma_do(s, l) {
     m = s[W_M]
     ma_untry(s)
+    ma_log_tools(s)
     ok = mc_do(m, l)
     ma_told(s, ok)
     if ok { ma_log(s, l) }
@@ -136,7 +142,36 @@ fn ma_try(s, l) {
     if not ok { ma_told(s, 0) } else { s[W_ALL] = 1 s[W_BAD] = 0 }
     return ok
 }
-fn ma_keep(s, l) { s[W_TRIED] = 0 ma_log(s, l) s[W_ALL] = 1 }
+fn ma_keep(s, l) { s[W_TRIED] = 0 ma_log_tools(s) ma_log(s, l) s[W_ALL] = 1 }
+# What the hand holds belongs to what it does: whatever of it changed since the last command goes into the log first
+fn ma_log_tools(s) {
+    t = s[W_M][M_TOOL]
+    o = s[W_HELD]
+    a = ma_same(t, o, T_COLOUR, T_COLOUR)
+    if not a { ma_log(s, join("colour ", ma_hex(t[T_COLOUR]))) }
+    if not ma_same(t, o, T_GROUND, T_GROUND) { ma_log(s, join("ground ", ma_hex(t[T_GROUND]))) }
+    if not ma_same(t, o, T_PEN, T_EDGE) { ma_log(s, join("pen ", ma_sixteenth(t[T_PEN]), " ", ma_hex(t[T_EDGE]))) }
+    if not ma_same(t, o, T_FILL, T_FILL) { ma_log(s, join("draw ", mc_nth(MC_DRAW, t[T_FILL]))) }
+    if not ma_same(t, o, T_SIZE, T_SIZE) { ma_log(s, join("brush ", ma_sixteenth(t[T_SIZE]), " ", decimal(t[T_HARD]))) }
+    # the others by their names. The opacity goes from 0 to 255, and in hundredths some of it would be lost
+    ma_log_set(s, t, o, "hard flow space round angle square smooth near soft all select font ends build way ")
+    if not ma_same(t, o, T_STRONG, T_STRONG) { ma_log(s, join("set opacity ", ma_hundredths(t[T_STRONG]))) }
+    for i in 0 .. T_MANY { if i != T_STOPS { set8(o, i * 8, t[i]) } }
+}
+fn ma_same(t, o, a, b) { return t[a] == get8(o, a * 8) and t[b] == get8(o, b * 8) }
+data MA_SETPLACES = 03 05 06 09 0a 0b 0c 10 16 11 17 12 18 08 07
+fn ma_log_set(s, t, o, names) {
+    a = 0
+    for i in 0 .. 15 {
+        e = find(names, ' ', a)
+        k = MA_SETPLACES[i]
+        if t[k] != get8(o, k * 8) { v = decimal(t[k]) if i == 14 { v = mc_nth(MC_WAYS, t[k]) } if i == 11 { v = mc_nth(MC_FONTS_ARE, t[k]) } if i == 10 { v = mc_nth(MC_HOWS, t[k]) } ma_log(s, join("set ", names[a : e], " ", v)) }
+        a = e + 1
+    }
+}
+# v of 255 as hundredths, fine enough that the way back gives v again
+fn ma_hundredths(v) { k = (v * 1000000 + 127) / 255 return join(decimal(k / 10000), ".", ma_four(k % 10000)) }
+fn ma_four(n) { t = decimal(10000 + n) return t[1 : 5] }
 fn ma_log(s, l) {
     b = s[W_LOG]
     n = s[W_LOGGED]

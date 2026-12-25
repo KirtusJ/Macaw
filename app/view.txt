@@ -99,18 +99,21 @@ fn ma_view_row(s, d, xy, n) {
         return 0
     }
     wide = 16777216 / z
-    x = mc_most(x - wide / 2, 0)
     y = mc_within(y - wide / 2, 0, mc_height(m) * 256 - 1)
     set8(n, 16, y) set8(n, 24, mc_least(y + wide, mc_height(m) * 256))
     set8(n, 40, wide)
-    # in pieces, so that what is rounded away does not add up
-    k = len(d) / 4
+    # in pieces of 32, so that what is rounded away does not add up. They lie at the same places of the screen whatever part of it is drawn, or a part would not
+    # look the same as the whole
+    x = xy & 0xffffffff
+    end = x + len(d) / 4
     i = 0
-    while i < k {
-        e = mc_least(i + 32, k)
-        set8(n, 32, x + i * 16777216 / z)
-        host(5, "mc_smaller", d[i * 4 : e * 4], p, n)
-        i = e
+    while x < end {
+        k = x & -32
+        e = mc_least(k + 32, end)
+        set8(n, 32, mc_most(ma_px(s, k) - wide / 2 + (x - k) * wide, 0))
+        host(5, "mc_smaller", d[i * 4 : (i + e - x) * 4], p, n)
+        i += e - x
+        x = e
     }
 }
 fn ma_ants_row(s, d, xy, n) {

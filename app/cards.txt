@@ -79,6 +79,7 @@ fn ma_card_box(s) {
     if k == 2 { h += 110 }
     if k == 3 { h += 40 w = 420 }
     if k == 4 { h = 130 w = 420 }
+    if k == 7 { h = 170 w = 440 }
     if k == 5 { h = 470 w = 460 }
     if k == 6 { h = 330 w = 440 }
     # hers stands at the bottom, so that the picture is seen
@@ -91,7 +92,7 @@ fn ma_card_has(s) {
     e = g[G_EVENT]
     if e == E_KEY { return 1 }
     # a question has to be answered first
-    if s[W_CARD][C_KIND] == 4 { return e == E_DOWN or e == E_UP or e == E_WHEEL }
+    if s[W_CARD][C_KIND] == 4 or s[W_CARD][C_KIND] == 7 { return e == E_DOWN or e == E_UP or e == E_WHEEL }
     if s[W_HAND] == J_BAR and within(ma_card_box(s), bx(s[W_PRESS]), by(s[W_PRESS])) { return 1 }
     return within(ma_card_box(s), g[G_X], g[G_Y])
 }
@@ -113,7 +114,8 @@ fn ma_card_shown(s) {
     if k == 4 { ma_card_asks(s, l, b) return 0 }
     if k == 5 { ma_card_reads(s, l, b) return 0 }
     if k == 6 { ma_taylor_card(s, l, b) return 0 }
-    if k == 2 { y = ma_text_fields(s, l, x, y) }
+    if k == 7 { ma_copy_card(s, l, b) return 0 }
+    if k == 2 { y = ma_text_fields(s, l, x, y) if y < 0 { return 0 } }
     if k == 3 { field(g, box(x, y, bw(b) - 32, 32), l[C_LINE], "blur 4") y += 42 }
     if k == 1 { y = ma_new_fields(s, l, x, y) }
     for i in 0 .. count(l[C_BARS], ';') { ma_card_bar(s, l, i, box(x, y, bw(b) - 32, 26)) y += 32 }
@@ -152,7 +154,7 @@ fn ma_card_does(s, l) {
     if l[C_KIND] == 0 { s[W_LAST] = t }
     ma_card_gone(s)
 }
-fn ma_new(s, t) { if ma_do(s, t) { s[W_NAME] = nil s[W_CLEAN] = s[W_M][M_AT] ma_fit(s) } }
+fn ma_new(s, t) { ma_begun(s, nil) if ma_do(s, t) { s[W_NAME] = nil s[W_CLEAN] = s[W_M][M_AT] ma_fit(s) } }
 data MA_SIZES = "1280 800\0" "1920 1080\0" "1080 1080\0" "512 512\0" "64 64\0" "2480 3508\0"
 data MA_SIZENAMES = "Desk\0Screen\0Square\0Icon\0Tiny\0A4\0"
 fn ma_new_fields(s, l, x, y) {
@@ -247,7 +249,7 @@ fn ma_text_fields(s, l, x, y) {
     g = s[W_G]
     f = l[C_LINE]
     old = join(line_text(f))
-    if field(g, box(x, y, 288, 32), f, "Type here. \\n is a new line") { ma_card_does(s, l) return y }
+    if field(g, box(x, y, 288, 32), f, "Type here. \\n is a new line") { ma_card_does(s, l) return -1 }
     again_ = old != line_text(f) or l[C_COLOURIS] != s[W_M][M_TOOL][T_COLOUR]
     r = ma_choice(g, box(x, y + 40, 288, 25), "Sans\0Bold\0Mono\0Serif\0", l[C_WAY])
     if r >= 0 { l[C_WAY] = r again_ = 1 }

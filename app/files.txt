@@ -7,8 +7,8 @@ fn ma_act_file(s, w) {
     if w == "save" { ma_save(s, 0) return 1 }
     if w == "saveas" { ma_save(s, 1) return 1 }
     if w == "export" { ma_export(s) return 1 }
-    if w == "close" { if ma_changed(s) and mc_width(s[W_M]) > 0 { ma_sure(s, "!quit") } else { s[W_GO] = 0 } return 1 }
-    if w == "quit" { s[W_GO] = 0 return 1 }
+    if w == "close" { if ma_changed(s) and mc_width(s[W_M]) > 0 { ma_sure(s, "!quit") } else { ma_copy_gone(s) s[W_GO] = 0 } return 1 }
+    if w == "quit" { ma_copy_gone(s) s[W_GO] = 0 return 1 }
     if w == "copy" { ma_copy(s) return 1 }
     if w == "paste" { ma_paste(s) return 1 }
     if w == "script" { ma_script(s) return 1 }
@@ -26,6 +26,7 @@ fn ma_open(s, name) {
     if not ok { return 0 }
     ma_name_is(s, name)
     s[W_CLEAN] = m[M_AT]
+    ma_begun(s, name)
     ma_fit(s)
     return 1
 }
@@ -35,6 +36,7 @@ fn ma_place_in(s, name) {
     ma_untry(s)
     b = read(name)
     if kind(b) != 2 { ma_say(s, "This file cannot be read") s[W_BAD] = 1 return 0 }
+    ma_no_copy(s)
     ma_told(s, mc_place_file(s[W_M], b, name))
 }
 # 1 if it is in a file now
@@ -48,9 +50,11 @@ fn ma_save(s, other) {
     if not other and not mc_keeps_layers(n) and mc_layers(m) > 1 { other = 1 n = join(ma_without_end(n), ".ora") ma_say(s, "Layers need a file that ends with .ora") }
     if other { n = ma_asked(1, n) if kind(n) != 2 { return 0 } if not ma_has_end(n) { n = join(n, ".ora") } }
     ok = ma_write(s, n)
-    if ok { ma_name_is(s, n) s[W_CLEAN] = m[M_AT] }
+    if ok { ma_name_is(s, n) s[W_CLEAN] = m[M_AT] ma_copy_gone(s) ma_since_saved(s, n) }
     return ok
 }
+# From now on the log only has to tell what comes after this file. A kind without layers stays as it is only if there is one layer
+fn ma_since_saved(s, n) { if mc_keeps_layers(n) { ma_begun(s, n) } }
 # What was there before is kept beside it, once, until the new one is whole
 fn ma_write(s, n) {
     m = s[W_M]
@@ -97,7 +101,8 @@ fn ma_paste(s) {
     m = s[W_M]
     if len(b) < 24 or mc_read_size(b) == 0 { ma_say(s, "There is no picture among what was copied") return 0 }
     ma_untry(s)
-    if mc_width(m) == 0 { ma_told(s, mc_open_file(m, b, "Pasted")) ma_fit(s) return 0 }
+    if mc_width(m) == 0 { ma_told(s, mc_open_file(m, b, "Pasted")) ma_begun(s, nil) ma_no_copy(s) ma_fit(s) return 0 }
+    ma_no_copy(s)
     ma_told(s, mc_place_file(m, b, "Pasted"))
 }
 # Everything that was done, as commands in a text file
@@ -107,5 +112,74 @@ fn ma_script(s) {
     if kind(n) != 2 { return 0 }
     if write(n, s[W_LOG][0 : s[W_LOGGED]]) == 1 { ma_say(s, "The commands are in this file") } else { ma_say(s, "The file could not be written") }
 }
-# Now and then a copy of the work goes to the desk, which keeps it for this program
-fn ma_copy_made(s) { return 0 }
+# ---- If something stops in the middle
+# Every 20 seconds the desk gets what was done since the picture was new or opened: the commands, packed. The desk keeps 64 KiB for each program. A picture
+# with parts out of the clipboard or another file cannot be made again from commands, so then there is no such copy, and the line at the bottom says so once
+fn ma_begun(s, base) {
+    s[W_LOGGED] = 0
+    s[W_WHOLE] = 1
+    s[W_BASE] = nil
+    if kind(base) == 2 { s[W_BASE] = join(base) }
+    o = s[W_HELD]
+    for i in 0 .. T_MANY { set8(o, i * 8, -1) }
+    s[W_COPIED] = -1
+}
+fn ma_no_copy(s) { if s[W_WHOLE] { s[W_WHOLE] = 0 ask(DESK | KEEP << 8, "", nil, nil) } }
+fn ma_copy_made(s) {
+    s[W_COPY] = now()
+    if not ma_changed(s) or not s[W_WHOLE] or s[W_COPIED] == s[W_LOGGED] or mc_width(s[W_M]) == 0 { return 0 }
+    s[W_COPIED] = s[W_LOGGED]
+    b = "-"
+    if kind(s[W_BASE]) == 2 { b = s[W_BASE] }
+    t = join("macaw copy\n", b, "\n", s[W_LOG][0 : s[W_LOGGED]])
+    n = bytes(4)
+    set4(n, 0, len(t))
+    p = join(n, mc_packed(t))
+    if len(p) > 65000 { ma_no_copy(s) ma_say(s, "This work has become too long for a copy. Please save it") s[W_ALL] = 1 return 0 }
+    ask(DESK | KEEP << 8, p, nil, nil)
+}
+fn ma_copy_gone(s) { ask(DESK | KEEP << 8, "", nil, nil) s[W_COPIED] = s[W_LOGGED] }
+# At the beginning: is there one?
+fn ma_copy_there(s) {
+    p = ask(DESK | KEPT_ << 8, nil, nil, nil)
+    if kind(p) != 2 { return 0 }
+    if len(p) < 5 { return 0 }
+    if get4(p, 0) > 4000000 { return 0 }
+    t = mc_unpacked(p[4 : len(p)], get4(p, 0))
+    if kind(t) != 2 { return 0 }
+    if len(t) < 14 { return 0 }
+    if t[0 : 11] != "macaw copy\n" { return 0 }
+    l = ma_card_new(s, 7, "Work that was not finished")
+    l[C_THEN] = t
+    return 1
+}
+fn ma_copy_card(s, l, b) {
+    g = s[W_G]
+    t = l[C_THEN]
+    e = find(t, 10, 11)
+    w = "Macaw was stopped while something was not saved. It can be brought back."
+    if t[11 : e] != "-" { w = join("Macaw was stopped while ", t[11 : e], " had changes that were not saved. Choose the file again, and they come back.") }
+    ma_paragraphs(s, w, box(bx(b) + 16, by(b) + 46, bw(b) - 32, 70))
+    y = by(b) + bh(b) - 42
+    r = bx(b) + bw(b) - 16
+    if ma_button(g, box(r - 270, y, 130, 28), "Throw away", 0) { ma_copy_gone(s) ma_card_gone(s) return 0 }
+    if ma_button(g, box(r - 130, y, 130, 28), "Bring it back", 1) or key(g, K_ENTER) { ma_card_gone(s) ma_copy_back(s, t, e) }
+}
+fn ma_copy_back(s, t, e) {
+    m = s[W_M]
+    if t[11 : e] != "-" {
+        n = ma_asked(0, t[11 : e])
+        if kind(n) != 2 { return 0 }
+        if not ma_open(s, n) { return 0 }
+    }
+    else { ma_begun(s, nil) }
+    at = e + 1
+    while at < len(t) { k = mc_least(find(t, 10, at), len(t)) if mc_guest_back(m, t[at : k]) { ma_log(s, t[at : k]) } at = k + 1 }
+    for i in 0 .. T_MANY { if i != T_STOPS { set8(s[W_HELD], i * 8, m[M_TOOL][i]) } }
+    ma_colour_seen(s)
+    if mc_width(m) > 0 { ma_fit(s) }
+    ma_say(s, "Here it is again")
+    s[W_ALL] = 1
+}
+# Lines out of the copy are the person's own, so they may go back, too. Files stay out of reach
+fn mc_guest_back(m, l) { r = mc_line(l) k = mc_verb(mc_word(r)) if k == V_UNDO or k == V_REDO or k == V_NEW { return mc_do(m, l) } return mc_guest(m, l) }

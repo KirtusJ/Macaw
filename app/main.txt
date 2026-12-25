@@ -5,7 +5,7 @@ fn main(name) {
     # the bar of the desk and the title of the window need 68 points
     g = ui("Macaw", mc_least((size & 0xffff) - 40, 1500), mc_least((size >> 16) - 70, 960), 0)
     s = ma_begin(g)
-    if kind(name) == 2 { ma_open(s, name) }
+    if not ma_copy_there(s) and kind(name) == 2 { ma_open(s, name) }
     while s[W_GO] { ma_turn(s) }
 }
 fn ma_begin(g) {
@@ -16,6 +16,7 @@ fn ma_begin(g) {
     s[W_M] = m
     s[W_G] = g
     s[W_ICONS] = ma_icons(m)
+    m[M_TOOL] = mc_tools()
     # the pictures of the icons go, and so does what undo knows of them
     m = ma_core(s)
     s[W_TOOL] = U_BRUSH
@@ -31,12 +32,14 @@ fn ma_begin(g) {
     s[W_WASX] = -1
     s[W_SEA] = bytes(228 * 120 * 4)
     s[W_SEAHUE] = -1
-    s[W_PATH] = bytes(65536)
+    s[W_PATH] = bytes(163840)
     s[W_HEX] = line_of("", 9)
-    s[W_LOG] = bytes(262144)
+    s[W_LOG] = bytes(1048576)
+    s[W_HELD] = bytes(T_MANY * 8)
     s[W_LAST] = nil
     s[W_GO] = 1
     s[W_ALL] = 1
+    ma_begun(s, nil)
     ma_colour_seen(s)
     return s
 }
@@ -53,6 +56,7 @@ fn ma_core(s) {
 fn ma_turn(s) {
     g = s[W_G]
     if s[W_ALL] { g[G_EVENT] = 0 ma_paint(s) return 0 }
+    if now() > s[W_COPY] + 20 * SECOND and s[W_HAND] == J_NOTHING { ma_copy_made(s) }
     e = s[W_NEXT]
     s[W_NEXT] = nil
     works = ma_taylor_works(s)
@@ -77,7 +81,7 @@ fn ma_for_picture(s, k) {
     g = s[W_G]
     if s[W_MENU] > 0 { return 0 }
     if g[G_ACTIVE] != 0 and k != E_DOWN { return 0 }
-    if kind(s[W_CARD]) == 3 { if s[W_CARD][C_KIND] == 4 or within(ma_card_box(s), g[G_X], g[G_Y]) { return 0 } }
+    if kind(s[W_CARD]) == 3 { if s[W_CARD][C_KIND] == 4 or s[W_CARD][C_KIND] == 7 or within(ma_card_box(s), g[G_X], g[G_Y]) { return 0 } }
     return mc_width(s[W_M]) > 0 and within(ma_view(s), g[G_X], g[G_Y])
 }
 
@@ -103,4 +107,5 @@ fn ma_act(s, t) {
     if w == "again" { if kind(s[W_LAST]) == 2 { ma_do(s, s[W_LAST]) } else { ma_say(s, "No filter was used yet") } }
     if w == "taylor" { ma_taylor_begins(s) }
 }
+# A command that begins a new picture begins a new log
 fn ma_changes_size(t) { r = mc_line(t) w = mc_word(r) if w == "crop" { return 1 } l = len(t) return l > 4 and t[l - 4 : l] == " all" }

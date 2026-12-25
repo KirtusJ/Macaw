@@ -365,7 +365,7 @@ fn ma_history_row(s, b, i) {
 fn ma_go_to(s, i) {
     m = s[W_M]
     ma_untry(s)
-    while m[M_AT] > i { if not mc_undo(m) { break } }
-    while m[M_AT] < i { if not mc_redo(m) { break } }
+    while m[M_AT] > i { if not mc_undo(m) { break } ma_log(s, "undo") }
+    while m[M_AT] < i { if not mc_redo(m) { break } ma_log(s, "redo") }
     s[W_ALL] = 1
 }
