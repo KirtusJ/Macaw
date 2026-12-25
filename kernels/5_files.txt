@@ -1202,29 +1202,14 @@ fn mc_scaled(d: write u8[n], n, s: read u8[m], m, most)
   link done
     return
 
-# ---- GIF. z is what lasts: 0 the code that begins anew, 1 the next byte of o, 2 the next bit of b, 3 how many codes there are, 4 how many bits one has,
-# 5 how long the last piece was. 4096: where in o the piece of each code stands, 8192: how long it is.
-# Goes on until o is full (0), a code begins anew (1), the end (2), damage (3) or the end of b (4). The last 4 bytes of b are not used
-fn mc_gif(z: write u32[12288], b: read u8[n], n, o: write u8[m], m) -> u64
+# ---- GIF. z is what lasts: 0 the code that begins anew, 1 the next byte of o, 2 how many bits a code has at first, 3 how many codes there are,
+# 4 how many bits one has now, 5 how long the last piece was, 6 the next bit of b. 4096: where in o the piece of each code stands, 8192: how long it is
+
+# What code x stands for. 0: all is well, 2: the end, 3: damage, 4: o is full
+fn mc_gif_code(z: write u32[12288], o: write u8[m], m, x) -> u64
     i: u64 = z[1]
-  link more
     if i >= m -> full
-    bit: u64 = z[2]
-    k = bit >> 3
-    e = k + 4
-    if e > n -> short
-    q: u32[] = b + k
-    x: u64 = q[0]
-    y = bit & 7
-    x = x >> y
-    w: u64 = z[4]
-    y = 1 << w
-    y -= 1
-    x &= y
-    bit += w
-    z[2] = bit
     y: u64 = z[0]
-    if x == y -> anew
     y += 1
     if x == y -> end
     # a new code: the last piece and one byte more, whatever that will be
@@ -1239,6 +1224,7 @@ fn mc_gif(z: write u32[12288], b: read u8[n], n, o: write u8[m], m) -> u64
     z[next + 8192] = l
     next += 1
     z[3] = next
+    w: u64 = z[4]
     k = 1 << w
     if next != k -> look
     if w >= 12 -> look
@@ -1249,7 +1235,8 @@ fn mc_gif(z: write u32[12288], b: read u8[n], n, o: write u8[m], m) -> u64
     o[i] = x
     z[5] = 1
     i += 1
-    -> more
+    z[1] = i
+    return 0
   link piece
     if x >= next -> bad
     if x >= 4096 -> bad
@@ -1261,31 +1248,73 @@ fn mc_gif(z: write u32[12288], b: read u8[n], n, o: write u8[m], m) -> u64
     z[5] = l
   link each
     if k >= m -> bad
-    if i >= m -> full
+    if i >= m -> stop
     x = o[k]
     o[i] = x
     k += 1
     i += 1
     l -= 1
     if l != 0 -> each
-    -> more
-  link full
-    x = 0
-    -> out
-  link anew
-    x = 1
-    -> out
-  link end
-    x = 2
-    -> out
-  link bad
-    x = 3
-    -> out
-  link short
-    x = 4
-  link out
+  link stop
     z[1] = i
-    return x
+    return 0
+  link full
+    return 4
+  link end
+    return 2
+  link bad
+    return 3
+
+# All codes. 2: the end came, 3: damage, 4: o is full, 5: b ends. The last 4 bytes of b are not used
+fn mc_gif(z: write u32[12288], b: read u8[n], n, o: write u8[m], m) -> u64
+    keep z2 = z
+    keep b2 = b
+    keep n2 = n
+    keep o2 = o
+    keep m2 = m
+    # it ends anyway, because each code takes bits away. This only shows it to the checker
+    keep left = 1 << 40
+    x = 0
+    z2[6] = x
+  link more
+    if left == 0 -> bad
+    left -= 1
+    bit: u64 = z2[6]
+    k = bit >> 3
+    e = k + 4
+    if e > n2 -> short
+    q: u32[] = b2 + k
+    x: u64 = q[0]
+    y = bit & 7
+    x = x >> y
+    w: u64 = z2[4]
+    if w == 0 -> bad
+    if w > 12 -> bad
+    y = 1 << w
+    y -= 1
+    x &= y
+    bit += w
+    z2[6] = bit
+    y: u64 = z2[0]
+    if x == y -> anew
+    r = mc_gif_code(z2, o2, m2, x)
+    if r == 0 -> more
+    return r
+  link anew
+    y += 2
+    z2[3] = y
+    y = z2[2]
+    z2[4] = y
+    z2[5] = 0
+    -> more
+  link bad
+    return 3
+  link short
+    x: u64 = z2[1]
+    if x >= m2 -> full
+    return 5
+  link full
+    return 4
 
 # ---- JPEG, reading. j is all that lasts from call to call:
 # 0 the next byte, 1 how many bits wait, 2 and 3 these bits, the first one highest, 4 blocks in a row that are empty (EOBRUN), 5 to 7 Ss, Se and Al of the scan,
@@ -3544,7 +3573,9 @@ fn mc_to_bgr(d: write u8[n], n, s: read u32[m], m)
     return
 
 # The points as they are, but what is clear loses its colour
-fn mc_no_ghosts(d: write u32[n], n, s: read u32[m], m)
+fn mc_no_ghosts(d: write u8[n], n, s: read u32[m], m)
+    q: u32[] = d + 0
+    n = n >> 2
     i = 0
   link more
     if i >= n -> done
@@ -3552,7 +3583,7 @@ fn mc_no_ghosts(d: write u32[n], n, s: read u32[m], m)
     x: u32 = s[i]
     y: u32 = x >> 24
     x = 0 if y == 0 else x
-    d[i] = x
+    q[i] = x
     i += 1
     -> more
   link done

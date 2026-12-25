@@ -491,16 +491,12 @@ fn _gif_numbers(s, d, n, m) {
     o = bytes(m)
     z = bytes(49152)
     set4(z, 0, 1 << n)
-    k = 1
-    while k == 1 {
-        set4(z, 12, (1 << n) + 2)
-        set4(z, 16, n + 1)
-        set4(z, 20, 0)
-        k = host(5, "mc_gif", z, d, o)
-    }
+    set4(z, 8, n + 1)
+    set4(z, 12, (1 << n) + 2)
+    set4(z, 16, n + 1)
+    k = host(5, "mc_gif", z, d, o)
     if k == 3 { return _no(s, _DAMAGED) }
-    if k == 4 { return _no(s, _ENDS) }
-    # an end that comes too early: what is missing is no point of the first colour, so it is a damaged file
+    # too few points: the end came too early
     if get4(z, 4) < m { return _no(s, _ENDS) }
     return o
 }

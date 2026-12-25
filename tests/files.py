@@ -158,10 +158,10 @@ def jpeg():
     o = run([('j', a.shape[1] | a.shape[0] << 16, q, ours(a)) for a, q in Q]); least = 0; most = 0; alike = 0; wrong = []
     for (a, q), x in zip(Q, o):
         d = saved(Image.fromarray(a).convert('RGB'), 'JPEG', quality=q, subsampling=0 if q > 89 else 2); alike += d == x[1:]
-        try: g = rgba(Image.open(io.BytesIO(x[1:]))); e = psnr(g, a) - psnr(rgba(Image.open(io.BytesIO(d))), a); least = min(least, e); most = max(most, len(x) / len(d)); assert e > -.5 and len(x) < 1.1 * len(d) and g.shape == a.shape
+        try: g = rgba(Image.open(io.BytesIO(x[1:]))); e = psnr(g, a) - psnr(rgba(Image.open(io.BytesIO(d))), a); least = min(least, e); most = max(most, (len(x) - 1) / len(d)); assert e > -.5 and len(x) < 1.1 * len(d) and g.shape == a.shape
         except Exception as z: wrong.append((a.shape, q, repr(z)[:80]))
     tell('JPEG that Macaw writes, against Pillow', wrong, len(Q), f'{alike} of them the same bytes; at worst {least:.2f} dB, size {most:.3f}')
-    a = picture(40, 30, 1, 1); x, = run([('j', 40 | 30 << 16, 100, ours(a))]); e = rgba(Image.alpha_composite(Image.new('RGBA', (40, 30), 'white'), Image.fromarray(a))); p = psnr(rgba(Image.open(io.BytesIO(x[1:]))), e); tell('JPEG with opacity stands on white', [p] * (p < 35), 1, f'{p:.1f} dB')
+    a = picture(40, 30, 1, 1); x, = run([('j', 40 | 30 << 16, 100, ours(a))]); e = rgba(Image.alpha_composite(Image.new('RGBA', (40, 30), 'white'), Image.fromarray(a))); p = psnr(rgba(Image.open(io.BytesIO(x[1:]))), e); tell('JPEG with opacity stands on white', [p] * int(p < 35), 1, f'{p:.1f} dB')
 def bmp(w, h, bits, k=0, masks=None, head=40, top=False):
     row = (w * bits + 31) // 32 * 4; m = struct.pack('<%dI' % len(masks), *masks) if masks else b''; m = m if head == 40 else m.ljust(head - 40, b'\0'); at = 14 + 40 + len(m) + (4 << bits if bits < 9 else 0); d = N.bytes(row * h)
     return b'BM' + struct.pack('<IIIIiiHHIIiiII', at + len(d), 0, at, head, w, -h if top else h, 1, bits, k, len(d), 0, 0, 0, 0) + m + (N.bytes(4 << bits) if bits < 9 else b'') + d
@@ -169,7 +169,7 @@ def others():
     W = [saved(Image.fromarray(picture(w, h, k)).convert(m), 'BMP') for w, h in SIZES for k in (0, 2) for m in ('RGB', 'L', '1')] + [saved(Image.fromarray(picture(w, h, 2)).convert('RGB').quantize(9), 'BMP') for w, h in SIZES] + [bmp(w, h, b, top=t) for w, h in SIZES for b in (1, 4, 8, 16, 24, 32) for t in (0, 1)]
     W += [bmp(w, h, 16, 3, (0xf800, 0x7e0, 0x1f)) for w, h in SIZES] + [bmp(w, h, 32, 3, (0xff0000, 0xff00, 0xff, 0xff000000), 108) for w, h in SIZES]
     o = run([('r', 0, 0, d) for d in W]); tell('BMP with 1 to 32 bits', [(i, points(x) if x[:1] != b'+' else '') for i, (d, x) in enumerate(zip(W, o)) if not (lambda a, b: not isinstance(a, str) and a.shape == b.shape and abs(a.astype(int) - b)[a[:, :, 3] > 0].max(initial=0) <= (d[28] == 16))(points(x), rgba(Image.open(io.BytesIO(d))))], len(W), '(with 16 bits, one off is allowed: Pillow rounds down)')
-    P = [picture(w, h, k, c) for w, h in SIZES for k in range(4) for c in (0, 1)]; o = run([('b', a.shape[1] | a.shape[0] << 16, 0, ours(a)) for a in P]); tell('BMP that Macaw writes, read by Pillow', [a.shape for a, x in zip(P, o) if not same(rgba(Image.open(io.BytesIO(x[1:]))), a)], len(P)); wrong = []
+    P = [picture(w, h, k, c) for w, h in SIZES for k in range(4) for c in (0, 1)]; o = run([('b', a.shape[1] | a.shape[0] << 16, 0, ours(a)) for a in P]); tell('BMP that Macaw writes, read by Pillow', [a.shape for a, x in zip(P, o) if not same(rgba(Image.open(io.BytesIO(x[1:]))), a)], len(P))
     W = []
     for w, h in SIZES:
         for c in (1, 3):
