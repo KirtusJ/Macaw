@@ -19,7 +19,8 @@ const _PRINT = 6
 const _JKIND = 7
 const _BKIND = 8
 const _EMPTY = 9
-data _REASONS = "\0this is not a kind of picture that can be read here\0the picture is damaged\0the file ends too early\0the picture is too large\0the picture is damaged: a checksum is wrong\0JPEG with colours for print (CMYK) cannot be read here\0this kind of JPEG cannot be read here\0this kind of BMP cannot be read here\0the picture has no points\0"
+const _WORKS = 10
+data _REASONS = "\0this is not a kind of picture that can be read here\0the picture is damaged\0the file ends too early\0the picture is too large\0the picture is damaged: a checksum is wrong\0JPEG with colours for print (CMYK) cannot be read here\0this kind of JPEG cannot be read here\0this kind of BMP cannot be read here\0the picture has no points\0the file asks for far more work than its picture needs\0"
 fn mc_reason(k) { at = 0 while k > 0 { at = find(_REASONS, 0, at) + 1 k -= 1 } return _REASONS[at : find(_REASONS, 0, at)] }
 
 # What reading works with
@@ -491,16 +492,12 @@ fn _gif_numbers(s, d, n, m) {
     o = bytes(m)
     z = bytes(49152)
     set4(z, 0, 1 << n)
-    k = 1
-    while k == 1 {
-        set4(z, 12, (1 << n) + 2)
-        set4(z, 16, n + 1)
-        set4(z, 20, 0)
-        k = host(5, "mc_gif", z, d, o)
-    }
+    set4(z, 8, n + 1)
+    set4(z, 12, (1 << n) + 2)
+    set4(z, 16, n + 1)
+    k = host(5, "mc_gif", z, d, o)
     if k == 3 { return _no(s, _DAMAGED) }
-    if k == 4 { return _no(s, _ENDS) }
-    # an end that comes too early: what is missing is no point of the first colour, so it is a damaged file
+    # too few points: the end came too early
     if get4(z, 4) < m { return _no(s, _ENDS) }
     return o
 }
@@ -779,7 +776,7 @@ fn _scan_head(s, p) {
     if n > 1 and blocks > 10 { return _no(s, _DAMAGED) }
     # a small file can ask for any number of rounds over a large picture
     s[_WORK] = s[_WORK] + s[_MX] * s[_MY] * blocks * (e - a + 2)
-    if s[_WORK] > 1500000000 { return _no(s, _LARGE) }
+    if s[_WORK] > 1000000000 { return _no(s, _WORKS) }
     return 1
 }
 fn _named(s, k) { for i in 0 .. s[_N] { if get4(s[_C], i * 64) == k { return i } } return -1 }

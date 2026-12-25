@@ -3,7 +3,7 @@
 COMMAND: a humboldt with the functions of kernels/ (tools/make.sh). FOLDER: PngSuite, for example a clone of github.com/lunapaint/pngsuite.
 PART: suite png lines jpeg others lost pack zip fuzz speed. Without one: all.
 Judges: Pillow, numpy, zlib, zipfile, unzip, and for PNG a small reader and writer in this file, which knows only the standard (Pillow cuts 16 bits instead of rounding them)."""
-import argparse, glob, io, os, random, shutil, struct, subprocess, sys, tempfile, time, zipfile, zlib
+import argparse, glob, heapq, io, os, random, shutil, struct, subprocess, sys, tempfile, time, zipfile, zlib
 import numpy as np
 from PIL import Image
 A = argparse.ArgumentParser(); A.add_argument('command'); A.add_argument('--suite'); A.add_argument('--fuzz', type=int, default=4000); A.add_argument('--quick', action='store_true'); A.add_argument('--core'); A.add_argument('parts', nargs='*'); A = A.parse_args()
@@ -119,7 +119,7 @@ def suite():
     if not A.suite: print('PngSuite: no folder was given, so this was not tried'); return
     F = sorted(glob.glob(A.suite + '/**/*.png', recursive=True)); F = [f for f in F if os.path.basename(f) != 'PngSuite.png']; good = [f for f in F if os.path.basename(f)[0] != 'x']; broken = [f for f in F if os.path.basename(f)[0] == 'x']; B = lambda l: [open(f, 'rb').read() for f in l]
     o = run([('r', 0, 0, d) for d in B(good)]); tell('PngSuite, the good ones', [(os.path.basename(f), a if isinstance(a, str) else '') for f, d, x in zip(good, B(good), o) if (a := points(x), not same(a, reads(d)))[1]], len(good))
-    o = run([('r', 0, 0, d) for d in B(broken)]); tell('PngSuite, the broken ones are refused', [os.path.basename(f) for f, x in zip(broken, o) if x[:1] != b'-'], len(broken), str(sorted({x[1:].decode() for x in o}))[:0])
+    o = run([('r', 0, 0, d) for d in B(broken)]); tell('PngSuite, the broken ones are refused', [os.path.basename(f) for f, x in zip(broken, o) if x[:1] != b'-'], len(broken), '')
     F = sorted(glob.glob(A.suite + '/**/*.bmp', recursive=True)); o = run([('r', 0, 0, d) for d in B(F)]); tell('the same pictures as BMP', [os.path.basename(f) for f, x in zip(F, o) if not same(points(x), rgba(Image.open(f)))], len(F))
 def png():
     K = [(0, d) for d in (1, 2, 4, 8, 16)] + [(2, 8), (2, 16)] + [(3, d) for d in (1, 2, 4, 8)] + [(4, 8), (4, 16), (6, 8), (6, 16)]
@@ -158,10 +158,10 @@ def jpeg():
     o = run([('j', a.shape[1] | a.shape[0] << 16, q, ours(a)) for a, q in Q]); least = 0; most = 0; alike = 0; wrong = []
     for (a, q), x in zip(Q, o):
         d = saved(Image.fromarray(a).convert('RGB'), 'JPEG', quality=q, subsampling=0 if q > 89 else 2); alike += d == x[1:]
-        try: g = rgba(Image.open(io.BytesIO(x[1:]))); e = psnr(g, a) - psnr(rgba(Image.open(io.BytesIO(d))), a); least = min(least, e); most = max(most, len(x) / len(d)); assert e > -.5 and len(x) < 1.1 * len(d) and g.shape == a.shape
+        try: g = rgba(Image.open(io.BytesIO(x[1:]))); e = psnr(g, a) - psnr(rgba(Image.open(io.BytesIO(d))), a); least = min(least, e); most = max(most, (len(x) - 1) / len(d)); assert e > -.5 and len(x) < 1.1 * len(d) and g.shape == a.shape
         except Exception as z: wrong.append((a.shape, q, repr(z)[:80]))
     tell('JPEG that Macaw writes, against Pillow', wrong, len(Q), f'{alike} of them the same bytes; at worst {least:.2f} dB, size {most:.3f}')
-    a = picture(40, 30, 1, 1); x, = run([('j', 40 | 30 << 16, 100, ours(a))]); e = rgba(Image.alpha_composite(Image.new('RGBA', (40, 30), 'white'), Image.fromarray(a))); p = psnr(rgba(Image.open(io.BytesIO(x[1:]))), e); tell('JPEG with opacity stands on white', [p] * (p < 35), 1, f'{p:.1f} dB')
+    a = picture(40, 30, 1, 1); x, = run([('j', 40 | 30 << 16, 100, ours(a))]); e = rgba(Image.alpha_composite(Image.new('RGBA', (40, 30), 'white'), Image.fromarray(a))); p = psnr(rgba(Image.open(io.BytesIO(x[1:]))), e); tell('JPEG with opacity stands on white', [p] * int(p < 35), 1, f'{p:.1f} dB')
 def bmp(w, h, bits, k=0, masks=None, head=40, top=False):
     row = (w * bits + 31) // 32 * 4; m = struct.pack('<%dI' % len(masks), *masks) if masks else b''; m = m if head == 40 else m.ljust(head - 40, b'\0'); at = 14 + 40 + len(m) + (4 << bits if bits < 9 else 0); d = N.bytes(row * h)
     return b'BM' + struct.pack('<IIIIiiHHIIiiII', at + len(d), 0, at, head, w, -h if top else h, 1, bits, k, len(d), 0, 0, 0, 0) + m + (N.bytes(4 << bits) if bits < 9 else b'') + d
@@ -169,7 +169,7 @@ def others():
     W = [saved(Image.fromarray(picture(w, h, k)).convert(m), 'BMP') for w, h in SIZES for k in (0, 2) for m in ('RGB', 'L', '1')] + [saved(Image.fromarray(picture(w, h, 2)).convert('RGB').quantize(9), 'BMP') for w, h in SIZES] + [bmp(w, h, b, top=t) for w, h in SIZES for b in (1, 4, 8, 16, 24, 32) for t in (0, 1)]
     W += [bmp(w, h, 16, 3, (0xf800, 0x7e0, 0x1f)) for w, h in SIZES] + [bmp(w, h, 32, 3, (0xff0000, 0xff00, 0xff, 0xff000000), 108) for w, h in SIZES]
     o = run([('r', 0, 0, d) for d in W]); tell('BMP with 1 to 32 bits', [(i, points(x) if x[:1] != b'+' else '') for i, (d, x) in enumerate(zip(W, o)) if not (lambda a, b: not isinstance(a, str) and a.shape == b.shape and abs(a.astype(int) - b)[a[:, :, 3] > 0].max(initial=0) <= (d[28] == 16))(points(x), rgba(Image.open(io.BytesIO(d))))], len(W), '(with 16 bits, one off is allowed: Pillow rounds down)')
-    P = [picture(w, h, k, c) for w, h in SIZES for k in range(4) for c in (0, 1)]; o = run([('b', a.shape[1] | a.shape[0] << 16, 0, ours(a)) for a in P]); tell('BMP that Macaw writes, read by Pillow', [a.shape for a, x in zip(P, o) if not same(rgba(Image.open(io.BytesIO(x[1:]))), a)], len(P)); wrong = []
+    P = [picture(w, h, k, c) for w, h in SIZES for k in range(4) for c in (0, 1)]; o = run([('b', a.shape[1] | a.shape[0] << 16, 0, ours(a)) for a in P]); tell('BMP that Macaw writes, read by Pillow', [a.shape for a, x in zip(P, o) if not same(rgba(Image.open(io.BytesIO(x[1:]))), a)], len(P))
     W = []
     for w, h in SIZES:
         for c in (1, 3):
@@ -185,8 +185,28 @@ def lost():
     p = ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes(); other = ImageCms.ImageCmsProfile(ImageCms.createProfile('LAB')).tobytes().replace(b's\0R\0G\0B', b'x\0R\0G\0B'); im = Image.fromarray(picture(9, 9, 1)).convert('RGB'); plain = saved(im, 'PNG'); g = lambda v: plain[:33] + part(b'gAMA', struct.pack('>I', v)) + plain[33:]; deep = writes(5, 5, 16, 2, 0)
     T = [(plain, ''), (g(45455), ''), (g(100000), 'gamma'), (deep, '16 bits'), (saved(im, 'PNG', icc_profile=p), ''), (saved(im, 'PNG', icc_profile=other), 'profile'), (saved(im, 'JPEG'), ''), (saved(im, 'JPEG', icc_profile=p), ''), (saved(im, 'JPEG', icc_profile=other), 'profile'), (saved(im, 'GIF', save_all=True, append_images=[im.rotate(90)]), 'first'), (saved(im, 'GIF'), ''), (b'P6 1 1 65535 ' + bytes(6), '16 bits'), (b'P6 1 1 255 ' + bytes(3), ''), (b'', '')]
     o = [x[1:].decode() for x in run([('l', 0, 0, d) for d, _ in T])]; tell('what is lost is told', [(i, w, x) for i, ((d, w), x) in enumerate(zip(T, o)) if bool(w) != bool(x) or w not in x], len(T))
+def best(f):
+    """how many bits a code without a limit takes, and its longest one (Huffman)"""
+    h = [(x, i, 0) for i, x in enumerate(f) if x]; heapq.heapify(h); k = len(f); bits = 0
+    while len(h) > 1: a = heapq.heappop(h); b = heapq.heappop(h); k += 1; bits += a[0] + b[0]; heapq.heappush(h, (a[0] + b[0], k, max(a[2], b[2]) + 1))
+    return bits, h[0][2]
+def limited(f, most):
+    """how many bits the best code takes in which no letter has more than `most` (package-merge, Larmore and Hirschberg)"""
+    l = sorted(x for x in f if x); p = l
+    for _ in range(most - 1): p = sorted(l + [a + b for a, b in zip(p[::2], p[1::2])])
+    return sum(p[:2 * len(l) - 2])
 def pack():
+    fib = [1, 1]; [fib.append(fib[-1] + fib[-2]) for _ in range(28)]; C = [(R.sample(fib[:n], n), 15) for n in range(2, 31)] + [(R.sample(fib[:n], n), 7) for n in range(2, 20)] + [([R.choice((0, 0, 1, R.randrange(1, 9), R.randrange(1, 30000))) for _ in range(n)] + [1, 1], m) for n, m in [(284, 15), (28, 15), (17, 7)] * 60]; o = run([('h', m, 0, struct.pack('<%dI' % len(f), *f)) for f, m in C]); wrong = []; cut = 0; worst = 1
+    for (f, m), x in zip(C, o):
+        l = x[1:]; bits, deep = best(f); cut += deep > m; mine = sum(a * b for a, b in zip(f, l))
+        if len(l) != len(f) or max(l) > m or any((a > 0) != (b > 0) for a, b in zip(f, l)) or sum(2 ** (m - b) for b in l if b) != 2 ** m or (deep <= m and mine != bits): wrong.append((len(f), m, deep, x[:30]))
+        else: worst = max(worst, mine / limited(f, m))
+    # how good the shortened ones are is told and not judged: they are right, but not always the best
+    tell('lengths of codes: complete, and the best where they fit', wrong, len(C), f'{cut} of them had to be made shorter, and then take up to {worst:.3f} of the best there is')
     text = b''.join(open(f, 'rb').read() for f in sorted(glob.glob(HERE + '/../kernels/*.txt'))); g = lambda n, f: bytes(f() for _ in range(n)); T = [b'', b'a', b'ab', b'aaaa', text, bytes(3000000), R.randbytes(100000), b'abcde' * 30000, g(90000, lambda: R.randrange(3)), g(90000, lambda: min(255, int(R.expovariate(.7)))), b''.join(bytes([i % 256]) * (1 << min(i // 8, 13)) for i in range(256))] + [R.randbytes(R.randrange(40)) * R.randrange(1, 400) for _ in range(60)] + [text[i:i + 70000] for i in range(0, 60000, 7001)]
+    # repetitions from just as far as they may come and one byte further; and uneven letters: with some of them the list of codes would need more than 7 bits
+    T += [(q := R.randbytes(k)) + q + q[:999] for k in (32766, 32767, 32768, 32769, 32770)]
+    for _ in range(150): c = R.choice((3, 10, 30)); m = R.randrange(1, 4); T.append(bytes(min(255, int(R.expovariate(1) ** m * c)) for _ in range(R.randrange(50, 3000))))
     o = run([('d', 0, 0, d) for d in T]); wrong = []
     for d, x in zip(T, o):
         z = zlib.decompressobj(-15)
@@ -235,6 +255,7 @@ def fuzz():
     # few bytes that ask for much: large heads with little behind them, much more packed than the picture needs, scans without end, codes that begin anew all the time
     B = [head(w, h, d, t, l) + part(b'IDAT', z) + part(b'IEND', b'') for w, h in ((16384, 3906), (16385, 1), (0, 5), (2 ** 31 - 1, 2 ** 31 - 1), (8000, 8000), (1, 1)) for d, t in ((8, 2), (16, 6), (1, 0)) for l in (0, 1) for z in (zeros, zlib.compress(b''), zeros[:30000])]
     sos = jp[jp.rindex(b'\xff\xda'):-2]; B += [huge, hugeb, jp[:-2] + sos * 3000, huge[:-2] + sos * 3000, base[:-2] + base[2:] * 50, b'GIF89a' + struct.pack('<HH', 8000, 8000) + b'\0\0\0,' + struct.pack('<HHHH', 0, 0, 8000, 8000) + b'\0\2' + (b'\xff' + b'\x24' * 255) * 4000 + b'\0;', b'GIF89a' + struct.pack('<HH', 9000, 7000) + b'\0\0\0' + b'!\xfe\1a\0' * 100000, b'BM' + struct.pack('<IIIIiiHHIIiiII', 0, 0, 54, 40, 8000, 8000, 1, 24, 0, 0, 0, 0, 0, 0), b'P6 8000 8000 255 abc', b'P6' + b'#' * 100000, b'P6 ' + b'9' * 1000, b'\xff\xd8' + b'\xff' * 1000000, b'\xff\xd8' + b'\xff\xc4\0\x13\0' * 100000]
+    j = saved(Image.new('RGB', (8000, 8000), (200, 30, 20)), 'JPEG', progressive=True); B += [j, j[:-2] + j[j.rindex(b'\xff\xda'):-2] * 1000]
     b = io.BytesIO(); q = zipfile.ZipFile(b, 'w', 8); q.writestr('bomb', bytes(600000000)); q.close(); bomb = b.getvalue(); W2 = [('f', 0, 0, d) for d in B] + [('z', 0, 0, bomb), ('z', 0, 0, b'PK\5\6' * 50000)]
     stopped = []; slow = []; told = {}; worst = 0
     def go(l):
@@ -263,5 +284,7 @@ def speed():
     for name, w in (('write PNG', ('p', k, 0, b)), ('write JPEG 85', ('j', k, 85, b)), ('write JPEG 95', ('j', k, 95, b)), ('read PNG', ('f', 0, 0, saved(c, 'PNG'))), ('read JPEG', ('f', 0, 0, saved(c, 'JPEG', quality=85))), ('read progressive JPEG', ('f', 0, 0, saved(c, 'JPEG', quality=85, progressive=True)))): T[name] = once([w])[2] - (idle if w[0] in 'pj' else 0)
     print('speed, 12 megapixels of photographs:', ', '.join(f'{n} {t:.2f} s ({12 / t:.0f} MP/s)' for n, t in T.items()))
 ALL = {'suite': suite, 'png': png, 'jpeg': jpeg, 'others': others, 'lost': lost, 'pack': pack, 'zip': zip_, 'fuzz': fuzz, 'speed': speed}
-for p in A.parts or ALL: ALL[p]()
+for p in A.parts or ALL:
+    try: ALL[p]()
+    except (zipfile.BadZipFile, Image.UnidentifiedImageError, OSError, zlib.error, struct.error) as e: tell(p + ': others cannot read what Macaw wrote', [repr(e)[:150]], 1)
 shutil.rmtree(D); print(f'{bad} wrong'); sys.exit(bool(bad))
