@@ -235,6 +235,7 @@ def fuzz():
     # few bytes that ask for much: large heads with little behind them, much more packed than the picture needs, scans without end, codes that begin anew all the time
     B = [head(w, h, d, t, l) + part(b'IDAT', z) + part(b'IEND', b'') for w, h in ((16384, 3906), (16385, 1), (0, 5), (2 ** 31 - 1, 2 ** 31 - 1), (8000, 8000), (1, 1)) for d, t in ((8, 2), (16, 6), (1, 0)) for l in (0, 1) for z in (zeros, zlib.compress(b''), zeros[:30000])]
     sos = jp[jp.rindex(b'\xff\xda'):-2]; B += [huge, hugeb, jp[:-2] + sos * 3000, huge[:-2] + sos * 3000, base[:-2] + base[2:] * 50, b'GIF89a' + struct.pack('<HH', 8000, 8000) + b'\0\0\0,' + struct.pack('<HHHH', 0, 0, 8000, 8000) + b'\0\2' + (b'\xff' + b'\x24' * 255) * 4000 + b'\0;', b'GIF89a' + struct.pack('<HH', 9000, 7000) + b'\0\0\0' + b'!\xfe\1a\0' * 100000, b'BM' + struct.pack('<IIIIiiHHIIiiII', 0, 0, 54, 40, 8000, 8000, 1, 24, 0, 0, 0, 0, 0, 0), b'P6 8000 8000 255 abc', b'P6' + b'#' * 100000, b'P6 ' + b'9' * 1000, b'\xff\xd8' + b'\xff' * 1000000, b'\xff\xd8' + b'\xff\xc4\0\x13\0' * 100000]
+    j = saved(Image.new('RGB', (8000, 8000), (200, 30, 20)), 'JPEG', progressive=True); B += [j, j[:-2] + j[j.rindex(b'\xff\xda'):-2] * 1000]
     b = io.BytesIO(); q = zipfile.ZipFile(b, 'w', 8); q.writestr('bomb', bytes(600000000)); q.close(); bomb = b.getvalue(); W2 = [('f', 0, 0, d) for d in B] + [('z', 0, 0, bomb), ('z', 0, 0, b'PK\5\6' * 50000)]
     stopped = []; slow = []; told = {}; worst = 0
     def go(l):
