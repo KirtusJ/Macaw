@@ -276,3 +276,81 @@ fn mc_solid(d: write u32[n], n)
     -> more
   link done
     return
+
+# The part of a that begins at bit j
+fn mc_push_part(a, b, c, j) -> u64
+    j &= 31
+    x = a >> j
+    x &= 255
+    y = b >> j
+    y &= 255
+    if x != y -> done
+    y = c >> j
+    y &= 255
+    if x == y -> done
+    z = 1 << j
+    if x < y -> up
+    if a < z -> done
+    a -= z
+    return a
+  link up
+    a += z
+  link done
+    return a
+
+# a is what became of b when c went over it: one step towards c where nothing changed
+fn mc_push_one(a, b, c) -> u64
+    a = mc_push_part(a, b, c, 0)
+    a = mc_push_part(a, b, c, 8)
+    a = mc_push_part(a, b, c, 16)
+    x = a >> 24
+    y = b >> 24
+    if x != y -> done
+    if x == 255 -> done
+    x = 1 << 24
+    a += x
+  link done
+    return a
+# After a stroke: d is what became of o when s went over it. Where s is there and nothing changed, because less than half a step was rounded away, it goes one step
+# towards s. Or weak brushes would stop short, however often somebody paints
+fn mc_pushed(d: write u32[n], n, o: read u32[m], m, s: read u32[k], k)
+    n = n if n < m else m
+    n = n if n < k else k
+    i = 0
+  link more
+    if i >= n -> done
+    c: u64 = s[i]
+    x = c >> 24
+    if x == 0 -> next
+    a: u64 = d[i]
+    b: u64 = o[i]
+    a = mc_push_one(a, b, c)
+    d[i] = a
+  link next
+    i += 1
+    -> more
+  link done
+    return
+# The same where points went away: the opacity goes one step towards 0
+fn mc_rubbed(d: write u32[n], n, o: read u32[m], m, s: read u32[k], k)
+    n = n if n < m else m
+    n = n if n < k else k
+    i = 0
+  link more
+    if i >= n -> done
+    x: u64 = s[i]
+    x = x >> 24
+    if x == 0 -> next
+    a: u64 = d[i]
+    b: u64 = o[i]
+    if a != b -> next
+    b = a >> 24
+    if b == 0 -> next
+    x = 1 << 24
+    a -= x
+    d[i] = a
+  link next
+    i += 1
+    -> more
+  link done
+    return

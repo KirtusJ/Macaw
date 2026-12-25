@@ -20,7 +20,11 @@ fn seen(m, what) {
     return b ^ mc_width(m) << 40 ^ mc_layers(m) << 56
 }
 fn main(lines, all) {
-    m = mc_begin_all(700 << 20, 200 << 20)
+    # `# memory A B` in front: A KiB for the points and B KiB for what undo keeps
+    most = 700 << 10
+    ring = 200 << 10
+    if lines[0] == '#' { r = mc_line(lines[8 : find(lines, 10, 0)]) most = mc_num(r, 1, 0) ring = mc_num(r, 1, 0) lines = lines[find(lines, 10, 0) + 1 : len(lines)] }
+    m = mc_begin_all(most << 10, ring << 10)
     m[M_TOOL] = mc_tools() m[M_STROKE] = mc_strokes() m[M_PATH] = mc_paths()
     m[M_FONTS] = mc_fonts(all)
     was = bytes(80000)
@@ -51,5 +55,5 @@ fn main(lines, all) {
         while mc_redo(m) { if seen(m, "again") != get8(was, m[M_AT] * 8) { log(join("WRONG again at step ", decimal(m[M_AT]), " ", mc_step_name(m, m[M_AT] - 1), "\n")) } }
         if m[M_AT] != n { log("WRONG it does not go forward to the last\n") }
     }
-    log(join(decimal(good), " done, ", decimal(refused), " refused, ", decimal(n - first_), " steps back and forward twice, ", decimal(m[M_S][S_USED] >> 20), " MiB used\n"))
+    log(join(decimal(good), " done, ", decimal(refused), " refused, ", decimal(n - first_), " steps back and forward twice, ", decimal(m[M_S][S_USED] >> 10), " KiB used\n"))
 }

@@ -48,7 +48,10 @@ def script(k):
 if __name__ == '__main__':
     ready(); bad = 0; rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 20; seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     for s in range(seed, seed + rounds):
-        R.seed(s); t = script(R.choice([10, 60, 200])); r = run(sys.argv[1], 'back.txt', t)
+        R.seed(s); t = script(R.choice([10, 60, 200]));
+        # every third one with little memory: then the oldest steps are given up, and what is left has to be right all the same
+        if s % 3 == 0: t = f'# memory {R.randint(4 * W * H * 6 // 1024 + 40, 4 * W * H * 40 // 1024 + 100)} {R.randint(100, 2000)}\n' + t
+        r = run(sys.argv[1], 'back.txt', t)
         lines = [l for l in (r.stdout + r.stderr).split('\n') if l]
         wrong = [l for l in lines if 'done,' not in l]
         if wrong or r.returncode or not lines: bad += 1; open(os.path.join(tmp, f'bad{s}.mac'), 'w').write(t); print('WRONG', s, W, H, r.returncode, *[w[:200] for w in wrong[:4] or ['no answer']], sep='\n   ')

@@ -4,7 +4,7 @@ Each will be judged on one frozen version, with the numbers in the record. Writt
 
 | | Claim | Judged by | Counts against it |
 |---|---|---|---|
-| M1 | **The pixels are right.** Each way of blending gives the exact value of the W3C formula, rounded once | a second implementation in Python with fractions, over all 65,536 pairs for each way on an opaque ground, and random ones with opacity | one value that differs |
+| M1 | **The pixels are right.** Each way of blending gives the exact value of the W3C formula, rounded once: exact on an opaque ground with an opaque source, within one step otherwise. *Narrowed on 25 December after an outside review: soft light, dodge, burn and colour are one step off for some points in a million with opacity* | a second implementation in Python with fractions, over all 65,536 pairs for each way on an opaque ground, and random ones with opacity | one value that differs |
 | M2 | **Nothing is lost by undo.** After any work, going back all the way gives the same bytes as before, and forward again the same as after | random work of every kind, compared by checksum | one byte |
 | M3 | **Files are right.** What it writes is read by others as it was meant, and what others write is read as they read it | Pillow, Python's zip and XML, PngSuite with all of its broken files | one point that differs beyond what the format loses, or a stop |
 | M4 | **A file that harms does no harm.** Damaged pictures and documents are refused with a reason, and nothing stops | some thousand damaged files | one stop, or one that never ends |

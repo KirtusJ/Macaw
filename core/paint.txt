@@ -21,7 +21,7 @@ const P_FROM = 9        # for H_CLONE: how far away, x and y in 32 bits each
 const P_NUMBERS = 10    # 128 bytes for mc_dab
 const P_ON = 11         # 1: there is a stroke
 const P_RAMP = 12       # 64 bytes for mc_gradient
-const P_SIZE = 13       # bytes in P_TOUCHED
+const P_SIZE = 13       # bytes in P_TOUCHED, and the width of the picture << 40
 fn mc_strokes() {
     s = list(14)
     for i in 0 .. 14 { s[i] = 0 }
@@ -69,9 +69,19 @@ fn mc_use_row(m, c, xy, how) {
         if how == H_EDGE { k = o[T_EDGE] }
         host(5, "mc_ink", t, c, k & 0xffffff | o[T_STRONG] << 24)
     }
-    if how == H_RUB { if not mc_has(m, i, F_FIRM) { host(5, "mc_out", d, t) } return 1 }
-    if mc_has(m, i, F_FIRM) { mc_onto(m, d, t, o[T_WAY]) } else { mc_meets(d, t, o[T_WAY]) }
+    if how == H_RUB { if not mc_has(m, i, F_FIRM) { host(5, "mc_out", d, t) mc_push(m, d, a, 1) } return 1 }
+    if mc_has(m, i, F_FIRM) { mc_onto(m, d, t, o[T_WAY]) return 1 }
+    mc_meets(d, t, o[T_WAY])
+    if o[T_WAY] == 0 { mc_push(m, d, a, 0) }
     return 1
+}
+# A weak stroke changes a point by one step at least, or many of them would stop before they are there. d: the points from place a of the layer, as they are now
+fn mc_push(m, d, a, rub) {
+    s = m[M_STROKE]
+    if not s[P_ON] { return 0 }
+    o = mc_piece(m[M_S], s[P_BASE])[a : a + len(d)]
+    t = mc_row(m, R_LAYER, len(d))
+    if rub { host(5, "mc_rubbed", d, o, t) } else { host(5, "mc_pushed", d, o, t) }
 }
 # Points of the layer as it was, from somewhere else, as much as c covers
 fn mc_from_there(m, t, a, c) {
@@ -98,10 +108,11 @@ fn mc_stroke_begin(m, x, y, how) {
     i = mc_paintable(m)
     if i < 0 { mc_cancel(m) return 0 }
     n = mc_width(m) * mc_height(m) * 2
-    if s[P_TOUCHED] == 0 or s[P_SIZE] != n {
+    # the width counts too: what is left of the last stroke is found by it
+    if s[P_TOUCHED] == 0 or s[P_SIZE] != n + (mc_width(m) << 40) {
         s[P_TOUCHED] = mc_own(m, s[P_TOUCHED], n)
         if s[P_TOUCHED] == 0 { mc_cancel(m) return 0 }
-        s[P_SIZE] = n
+        s[P_SIZE] = n + (mc_width(m) << 40)
     } else { mc_untouch(m) }
     p = mc_points(m, i)
     if s[P_BASE] != 0 { if len(mc_piece(m[M_S], s[P_BASE])) != len(p) { s[P_BASE] = mc_own(m, s[P_BASE], len(p)) } } else { s[P_BASE] = mc_own(m, 0, len(p)) }

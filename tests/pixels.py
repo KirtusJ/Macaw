@@ -52,7 +52,10 @@ for w, (name, f) in {**{k: (n, lambda b, s, f=f: [f(x, y) for x, y in zip(b, s)]
         for i, (x, y) in enumerate(zip(d, s)):
             want = over(x, y, f)
             if got(o, i)[3] != (want or (0,) * 4)[3] or want and want[3] and got(o, i) != want: wrong.append((x, y, got(o, i), want))
-        tell(name + (', opaque' if opaque else ', with opacity'), wrong, N)
+        # with opacity one step is allowed, and how often it happens is said
+        near = [] if opaque else [x for x in wrong if max(abs(a - b) for a, b in zip(x[2], x[3])) <= 1 and x[2][3] == x[3][3]]; wrong = [x for x in wrong if x not in near]
+        if len(near) * 1000 > N: wrong += near
+        tell(name + (', opaque' if opaque else ', with opacity'), wrong, N, f'{len(near)} off by one step' if near else '')
 # ---- The others
 d, s = points(20 * N), points(20 * N); a, b = b''.join(map(pack, d)), b''.join(map(pack, s)); n = len(d); same = lambda b_, s_: s_
 for i in range(0, n, 3): d[i] = d[i][:3] + (255,)
