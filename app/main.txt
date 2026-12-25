@@ -46,7 +46,7 @@ fn ma_begin(g) {
 # The fonts are those of the system
 fn ma_core(s) {
     m = s[W_M]
-    l = list(4)
+    l = list(8)
     for i in 0 .. 4 { l[i] = mc_font(host(5, 12, mc_nth("sans\0bold\0mono\0serif\0", i), 0)) }
     m[M_FONTS] = l
     mc_none(m)

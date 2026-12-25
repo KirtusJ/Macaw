@@ -1,0 +1,55 @@
+# The picture at the head of the README: macaw brand/hero.macaw, after brand/emblem.macaw
+font brand/font/LibreBodoni.ttf
+new 1600 720 #0b1626
+layer name Sky
+ramp 0 0 1600 720 straight #0e1f38 #16365a #1d5566
+layer new Glow
+ramp 1120 330 1120 860 round #f2b01c88 #d7263d44 #d7263d00
+layer new "Far leaves"
+path "M 0 720 C 60 560 130 470 260 430 C 230 520 200 600 210 720 Z" #174a4a
+path "M 160 720 C 240 600 330 540 470 520 C 420 590 400 650 410 720 Z" #15403f
+path "M 1600 720 C 1560 560 1490 480 1370 440 C 1400 540 1410 620 1400 720 Z" #174a4a
+path "M 1460 720 C 1400 610 1320 560 1200 540 C 1240 600 1260 660 1250 720 Z" #15403f
+blur 5
+layer new Feathers
+path "M -40 80 C 160 40 380 90 520 220 C 340 240 120 210 -40 80 Z" #d7263d
+ramp 0 60 520 220 inside #ff6a5a #d7263d #8f1026
+enamel 12 90
+move -40 -70
+layer new "Feather yellow"
+path "M -60 190 C 130 170 300 220 430 330 C 260 340 70 310 -60 190 Z" #f2b01c
+ramp 0 190 430 330 inside #ffe07a #f2b01c #c9780a
+enamel 12 90
+move -40 -70
+layer new "Feather blue"
+path "M -80 310 C 90 300 240 350 340 440 C 190 450 20 420 -80 310 Z" #2f7fe0
+ramp 0 300 340 440 inside #6ab2ff #2f7fe0 #143f94
+enamel 12 90
+move -40 -70
+layer new "Near leaves"
+path "M 1700 40 C 1520 40 1380 130 1330 250 C 1480 260 1620 200 1700 40 Z" #2fa84f
+ramp 1330 250 1700 40 inside #1f7a3a #57c76b
+enamel 14 100
+smooth 1335 246 1440 190 1560 120 1690 50 #17602c wide 5
+layer new "Near leaf 2"
+path "M 1700 250 C 1560 230 1440 290 1390 390 C 1520 420 1640 380 1700 250 Z" #1f8f4a
+ramp 1390 390 1700 250 inside #176a35 #45b45e
+enamel 14 100
+smooth 1396 386 1490 350 1600 300 1690 256 #115226 wide 5
+layer new Branch
+smooth 780 676 960 650 1180 664 1420 640 1660 652 #6b3f24 wide 34
+enamel 12 120
+layer new Leaf
+path "M 880 660 C 850 600 800 580 740 590 C 760 640 810 672 880 660 Z" #2fa84f
+enamel 10 110
+place brand/mascot.png
+stretch 125
+move 330 -34
+shadow 18 24 16 #00000090
+layer pick Leaf
+text 96 470 "Macaw" 176 own #fff9ec
+shadow 4 8 10 #00000090
+layer pick Macaw
+text 104 540 "A picture editor in which everything is a line of text." 27 #cfe3ee
+text 104 580 "Written in Canary and Humboldt." 27 #9fb8c8
+save brand/hero.png

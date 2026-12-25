@@ -422,7 +422,7 @@ fn mc_own_numbers(m, r, j) {
         if mc_l(m, j, a) < 16 or mc_l(m, j, a) > 32000 or mc_far(mc_l(m, j, a + 8)) > 1 << 24 or mc_far(mc_l(m, j, a + 16)) > 1 << 24 { return 0 }
         if mc_far(mc_l(m, j, a + 24)) > 2000 or mc_l(m, j, a + 32) < 0 or mc_l(m, j, a + 32) > 2 or mc_l(m, j, a + 40) < 10 or mc_l(m, j, a + 40) > 1000 { return 0 }
         mc_l_set(m, j, a + 48, mc_l(m, j, a + 48) & 0xffffffff)
-        mc_l_set(m, j, a + 56, mc_l(m, j, a + 56) & 0xffff03)
+        mc_l_set(m, j, a + 56, mc_l(m, j, a + 56) & 0xffff07)
     }
     return 1
 }

@@ -1,0 +1,17 @@
+# The emblem and the icon, out of Rodrick: macaw brand/emblem.macaw
+open brand/rodrick.macaw
+save brand/rodrick.ora
+layer flatten
+# the edge of ice, as everybody in the family has it
+outline 20 #b6e3e7
+layer pick Outline
+enamel 12 90
+layer pick 2
+layer flatten
+crop
+# a little room on all sides
+frame 990 990
+size 512 512
+save brand/mascot.png
+size 64 64
+save brand/icon.png

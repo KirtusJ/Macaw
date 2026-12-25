@@ -1,0 +1,25 @@
+# Puts the archive of the command together: the start of a humboldt command, with front.txt as its program, the fonts, the functions in Canary and engine.txt.
+# front, engine: checked programs. fonts: a file as mc_fonts wants it
+fn main(front, engine, fonts) {
+    a = bytes(8000000)
+    set4(a, 0, 13)
+    n = 4
+    n = part(a, n, host(6, 13, 0))
+    n = part(a, n, host(6, 13, 1))
+    n = both(a, n, front, "\xff\x80\0")
+    n = part(a, n, fonts)
+    for i in 5 .. 10 { n = part(a, n, "") }
+    n = part(a, n, host(6, 13, 10))
+    n = both(a, n, engine, "\xff\x84\0")
+    put(a[0 : n])
+}
+# A program as machine code, and as it is
+fn both(a, n, p, setup) {
+    l = bytes(40)
+    set8(l, 0, 0x40000000) set8(l, 8, 4000) set8(l, 16, 0x1ffffff0) set8(l, 24, 1 << 40)
+    host(6, 6, l) host(6, 0, p) host(6, 1, setup)
+    if host(6, 7, 4) != 0 { stop("the translator stopped") }
+    if kind(host(6, 8)) == 1 { stop("refused ", decimal(host(6, 8) & 255)) }
+    return part(a, part(a, n, host(6, 10)), p)
+}
+fn part(a, n, d) { set4(a, n, len(d)) paste(a, n + 4, d) return n + 4 + len(d) }

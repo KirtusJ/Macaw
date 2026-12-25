@@ -1,0 +1,33 @@
+# macaw, the command: takes the words, and lets the program in engine.txt do the work in a cell of its own. That one can use the functions in Canary, and files
+# in the folder where the command was started and below it, and nothing else: no network, no clock, no other programs
+fn main() {
+    w = bytes(65536)
+    n = 0
+    k = 0
+    loop {
+        a = host(5, k)
+        if kind(a) == 0 { break }
+        if n + len(a) + 1 > len(w) { host(4, 2, "macaw: too many words\n") return 2 }
+        paste(w, n, a)
+        n += len(a) + 1
+        k += 1
+    }
+    # the functions in Canary
+    host(6, 16, host(6, 13, 10))
+    # what the cell can use: memory, how deep it goes, steps
+    l = bytes(40)
+    set8(l, 0, 0x7fffffff) set8(l, 8, 1000) set8(l, 16, 0x1ffffff0) set8(l, 24, 1 << 50) set8(l, 32, 0xff)
+    host(6, 6, l)
+    host(6, 12, ".", 0) host(6, 12, ".", 1)
+    host(6, 5, host(6, 13, 12))
+    host(6, 0, host(6, 13, 4))
+    host(6, 1, w[0 : n])
+    r = host(6, 7, host(6, 13, 11))
+    o = host(6, 10)
+    if r != 0 { host(4, 2, join("macaw stopped, and that is a mistake in it. Reason ", decimal(r & 255), "\n")) return 3 }
+    # the first byte is the exit status, then what goes to standard error up to a 0, then the rest
+    e = find(o, 0, 1)
+    host(4, 2, o[1 : e])
+    put(o[e + 1 : len(o)])
+    return o[0]
+}

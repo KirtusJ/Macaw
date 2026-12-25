@@ -1,0 +1,18 @@
+# The name beside the emblem, on a light ground: macaw brand/wordmark.macaw, after brand/emblem.macaw
+font brand/font/LibreBodoni.ttf
+new 1440 360 #f2f5f4
+ramp 0 0 1440 360 #f2f5f4 #fffcf5
+place brand/mascot.png
+stretch 64
+move -470 0
+layer copy
+layer name "For the dark one"
+layer hide
+layer pick Background
+text 440 239 "Macaw" 190 own #102437
+save brand/light.png
+layer pick Background
+ramp 0 0 1440 360 #142f45 #081726
+layer pick Macaw
+words "" #f8f6ef
+save brand/dark.png

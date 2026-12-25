@@ -106,7 +106,7 @@ fn mc_colour(w) {
 fn mc_next_colour(r, other) { at = r[1] c = mc_colour(mc_word(r)) if c < 0 { r[1] = at return other } return c }
 
 # ---- The words. Others that mean the same stand in the second list, each with the first
-data MC_VERBS = "new\0open\0place\0save\0layer\0select\0colour\0ground\0pen\0brush\0draw\0set\0stroke\0erase\0clone\0fill\0clear\0bucket\0ramp\0box\0oval\0circle\0line\0smooth\0shape\0path\0text\0words\0move\0turn\0stretch\0mirror\0crop\0frame\0size\0trim\0blur\0sharpen\0grain\0squares\0edges\0raised\0drawn\0soften\0shadow\0outline\0invert\0grey\0light\0hue\0levels\0curve\0steps\0border\0tone\0warm\0adjust\0undo\0redo\0opacity\0way\0info\0"
+data MC_VERBS = "new\0open\0place\0save\0layer\0select\0colour\0ground\0pen\0brush\0draw\0set\0stroke\0erase\0clone\0fill\0clear\0bucket\0ramp\0box\0oval\0circle\0line\0smooth\0shape\0path\0text\0words\0move\0turn\0stretch\0mirror\0crop\0frame\0size\0trim\0blur\0sharpen\0grain\0squares\0edges\0raised\0drawn\0soften\0shadow\0outline\0enamel\0invert\0grey\0light\0hue\0levels\0curve\0steps\0border\0tone\0warm\0adjust\0undo\0redo\0opacity\0way\0info\0font\0"
 const V_NEW = 0
 const V_OPEN = 1
 const V_PLACE = 2
@@ -153,22 +153,24 @@ const V_DRAWN = 42
 const V_SOFTEN = 43
 const V_SHADOW = 44
 const V_OUTLINE = 45
-const V_INVERT = 46
-const V_GREY = 47
-const V_LIGHT = 48
-const V_HUE = 49
-const V_LEVELS = 50
-const V_CURVE = 51
-const V_STEPS = 52
-const V_BORDER = 53
-const V_TONE = 54
-const V_WARM = 55
-const V_ADJUST = 56
-const V_UNDO = 57
-const V_REDO = 58
-const V_OPACITY = 59
-const V_WAY = 60
-const V_INFO = 61
+const V_ENAMEL = 46
+const V_INVERT = 47
+const V_GREY = 48
+const V_LIGHT = 49
+const V_HUE = 50
+const V_LEVELS = 51
+const V_CURVE = 52
+const V_STEPS = 53
+const V_BORDER = 54
+const V_TONE = 55
+const V_WARM = 56
+const V_ADJUST = 57
+const V_UNDO = 58
+const V_REDO = 59
+const V_OPACITY = 60
+const V_WAY = 61
+const V_INFO = 62
+const V_FONT = 63
 data MC_SAME = "color\0colour\0background\0ground\0rect\0box\0rectangle\0box\0ellipse\0oval\0polygon\0shape\0star\0shape\0gradient\0ramp\0rotate\0turn\0scale\0stretch\0flip\0mirror\0canvas\0frame\0resize\0size\0noise\0grain\0pixelate\0squares\0emboss\0raised\0desaturate\0grey\0gray\0grey\0brightness\0light\0posterize\0steps\0threshold\0border\0duotone\0tone\0blend\0way\0export\0save\0eraser\0erase\0paint\0stroke\0"
 fn mc_verb(w) {
     k = mc_which(MC_VERBS, w)
@@ -187,7 +189,7 @@ fn mc_do(m, l) {
     if w[0] == '#' { if len(w) == 7 { return mc_shape_line(m, l, r) } return 1 }
     k = mc_verb(w)
     if k < 0 { return mc_no(m, join("there is no command `", w[0 : mc_least(len(w), 40)], "`")) }
-    if mc_width(m) == 0 and k != V_NEW and k != V_OPEN and k != V_INFO and (k < V_COLOUR or k > V_SET) { return mc_no(m, "there is no picture yet. `new 800 600` makes one") }
+    if mc_width(m) == 0 and k != V_NEW and k != V_OPEN and k != V_INFO and k != V_FONT and (k < V_COLOUR or k > V_SET) { return mc_no(m, "there is no picture yet. `new 800 600` makes one") }
     # each group of commands in a function of its own
     if k <= V_SAVE { return mc_do_files(m, r, k) }
     if k == V_LAYER { return mc_do_layer(m, r) }
@@ -197,7 +199,7 @@ fn mc_do(m, l) {
     if k <= V_PATH { return mc_do_shape(m, r, k) }
     if k <= V_WORDS { return mc_do_text(m, r, k) }
     if k <= V_TRIM { return mc_do_move(m, r, k) }
-    if k <= V_OUTLINE { return mc_do_filter(m, r, k) }
+    if k <= V_ENAMEL { return mc_do_filter(m, r, k) }
     if k <= V_WARM { p = bytes(64) if not mc_adjust_read(m, r, k, p) { return 0 } return mc_adjust_once(m, p, "Colours") }
     return mc_do_rest(m, r, k)
 }
@@ -397,7 +399,7 @@ fn mc_do_tools(m, r, k) {
         if not mc_set(m, t, i, mc_word(r)) { return 0 }
     }
 }
-data MC_FONTS_ARE = "sans\0bold\0mono\0serif\0"
+data MC_FONTS_ARE = "sans\0bold\0mono\0serif\0own\0"
 data MC_WAYS = "normal\0multiply\0screen\0overlay\0darken\0lighten\0dodge\0burn\0hard\0soft\0difference\0exclusion\0hue\0saturation\0color\0luminosity\0plus\0"
 data MC_YES = "off\0on\0no\0yes\0round\0cut\0"
 fn mc_set(m, t, i, w) {
@@ -421,7 +423,7 @@ fn mc_set(m, t, i, w) {
     if i == 9 { t[T_SOFT] = v != 0 }
     if i == 10 { t[T_ALL] = v != 0 }
     if i == 11 { t[T_SELECT] = mc_within(v, 0, 3) }
-    if i == 12 { t[T_FACE] = mc_within(v, 0, 3) }
+    if i == 12 { t[T_FACE] = mc_within(v, 0, 4) }
     if i == 13 { t[T_LINES] = v != 0 }
     if i == 14 { t[T_BUILD] = v != 0 }
     if i == 15 { t[T_WAY] = mc_within(v, 0, 16) }

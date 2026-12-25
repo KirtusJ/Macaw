@@ -1,0 +1,7 @@
+# The page about the commands becomes data for the program: data MA_PAGE = ...
+fn main(b) {
+    put("data MA_PAGE = \"")
+    for i in 0 .. len(b) { c = b[i] if c == 10 { put("\\n") } else if c == '"' or c == 92 { put("\\", c) } else if c < 32 or c > 126 { h = "0123456789abcdef" put("\\x", h[c >> 4], h[c & 15]) } else { put(c) } }
+    put("\"\n")
+    return 0
+}

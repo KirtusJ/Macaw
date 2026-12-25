@@ -494,6 +494,7 @@ fn mc_do_filter(m, r, k) {
     if k == V_SQUARES { n = mc_num(r, 1, 0) if n < 2 { return mc_need(m, "how large the squares are: squares 8") } return mc_squares(m, mc_least(n, SIDE)) }
     if k <= V_SOFTEN { return mc_felt_by(m, k - V_EDGES) }
     if k == V_SHADOW { return mc_shadow(m, r) }
+    if k == V_ENAMEL { return mc_enamel(m, mc_within(mc_num(r, 16, 128), 8, 1600), mc_within(mc_num(r, 1, 100), 1, 400)) }
     return mc_outline_(m, r)
 }
 # A layer below this one with its shape in one colour, moved and blurred
@@ -538,6 +539,54 @@ fn mc_layer_below(m, i, name, q) {
     mc_layer_at(m, i, name)
     mc_l_set(m, i, L_PIECE, q)
     set8(m[M_D], D_NOW, i + 1)
+}
+# Raised, with round edges: the light comes from above on the left. wide: how far the edge is round, in 1/16 points, strong: in hundredths
+fn mc_enamel(m, wide, strong) {
+    i = mc_filter_begin(m, "Enamel")
+    if i < 0 { return 0 }
+    w = mc_l(m, i, L_W)
+    h = mc_l(m, i, L_H)
+    # how high it stands is how much of its shape lies around: the shape, blurred
+    q = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+    if q == 0 { mc_cancel(m) return 0 }
+    mc_coloured(m, mc_piece(m[M_S], q), w, 0xff000000)
+    q = mc_blurred(m, q, w | h << 32, wide)
+    n = mc_copied_piece(m, mc_l(m, i, L_PIECE))
+    if q == 0 or n == 0 { mc_cancel(m) return 0 }
+    # the slope is looked at across a third of the edge: right beside each other the heights are the same whole number too often, and that would be seen as rings
+    o = mc_within(wide / 48, 1, 64)
+    f = strong * wide * 5 / 16 / o
+    for y in 0 .. h { mc_enamel_row(mc_piece(m[M_S], n)[y * w * 4 : (y + 1) * w * 4], mc_piece(m[M_S], q), w | y << 20 | o << 40, f) }
+    return mc_filter_end(m, i, n)
+}
+# s: the heights of the whole layer. b: how wide it is | the row << 20 | how far away it looks << 40
+fn mc_enamel_row(d, s, b, f) {
+    w = b & 0xfffff
+    y = b >> 20 & 0xfffff
+    o = b >> 40
+    h = len(s) / 4 / w
+    # rows above and below, and never outside
+    up_ = mc_most(y - o, 0) * w
+    dn = mc_least(y + o, h - 1) * w
+    for x in 0 .. w {
+        c = get4(d, x * 4)
+        if c >> 24 == 0 { continue }
+        l = mc_most(x - o, 0)
+        r = mc_least(x + o, w - 1)
+        # what lies below on the right less what lies above on the left: more there means that this side looks at the light
+        v = mc_over_((s[(dn + r) * 4 + 3] - s[(up_ + l) * 4 + 3]) * f, 300)
+        set4(d, x * 4, mc_lit_by(c, v))
+    }
+}
+# Colour c with more light or less, v from -170 to 200
+fn mc_lit_by(c, v) {
+    a = c & 0xff000000
+    for j in 0 .. 3 {
+        p = c >> j * 8 & 255
+        if v > 0 { p += (255 - p) * mc_least(v, 200) / 255 } else { p += p * mc_most(v, -170) / 255 }
+        a = a | p << j * 8
+    }
+    return a
 }
 fn mc_outline_(m, r) {
     n = mc_within(mc_num(r, 16, 48), 1, 8000)
@@ -611,6 +660,7 @@ fn mc_do_adjust(m, r) {
 # ---- The rest
 fn mc_do_rest(m, r, k) {
     i = mc_now(m)
+    if k == V_FONT { return mc_font_own(m, mc_rest(r)) }
     if k == V_ADJUST { return mc_do_adjust(m, r) }
     if k == V_UNDO or k == V_REDO {
         n = mc_within(mc_num(r, 1, 1), 1, STEPS)
@@ -624,6 +674,15 @@ fn mc_do_rest(m, r, k) {
     if k == V_OPACITY { v = mc_num(r, 255, -1) if v < 0 { return mc_ended(m, mc_need(m, "hundredths: opacity 60")) } mc_l_set(m, i, L_STRONG, mc_within(mc_over_(v, 100), 0, 255)) }
     if k == V_WAY { v = mc_which(MC_WAYS, mc_word(r)) if v < 0 { return mc_ended(m, mc_need(m, "one of: normal multiply screen overlay darken lighten dodge burn hard soft difference exclusion hue saturation color luminosity plus")) } mc_l_set(m, i, L_WAY, v) }
     return mc_ended(m, 1)
+}
+# A font from a file, as the fifth: `text ... own`
+fn mc_font_own(m, name) {
+    b = mc_here_read(name)
+    if kind(b) != 2 { return mc_no(m, "there is no such file, or it cannot be used from here") }
+    f = mc_font(b)
+    if kind(f) != 3 { return mc_no(m, "this is no TrueType font") }
+    m[M_FONTS][4] = f
+    return 1
 }
 # What the picture is made of, a line for each layer, the highest first. For programs, for Taylor, and for people without a screen
 fn mc_described(m) {
@@ -659,7 +718,7 @@ fn mc_guest(m, l) {
     m[M_WHY] = nil
     r = mc_line(l)
     k = mc_verb(mc_word(r))
-    if k == V_OPEN or k == V_PLACE or k == V_SAVE { return mc_no(m, "files are for the person only") }
+    if k == V_OPEN or k == V_PLACE or k == V_SAVE or k == V_FONT { return mc_no(m, "files are for the person only") }
     if k == V_UNDO or k == V_REDO { return mc_no(m, "only the person goes back") }
     if k == V_NEW and mc_width(m) > 0 { return mc_no(m, "there is a picture already. `size` and `frame` change it") }
     if k == V_NEW or k == V_SIZE or k == V_FRAME { if mc_num(r, 1, 0) > 4096 or mc_num(r, 1, 0) > 4096 { return mc_no(m, "at most 4096 points on a side") } }

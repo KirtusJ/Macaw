@@ -1,0 +1,51 @@
+# macaw, the command: what the words mean. fonts: see mc_fonts, words: each with \0 behind it, the first is the name of the command
+fn mc_here_read(f) { return read(f) }
+fn mc_here_write(f, b) { return write(f, b) == 1 }
+data MA_HELP = "macaw makes and changes pictures.\n\n  macaw FILE [=COMMAND ...] [OUT ...]\n\nFILE is a picture (.ora .png .jpg .bmp .gif .ppm) or a text full of commands (.macaw).\n=COMMAND is done to it, as in  macaw a.png \"=blur 4\" \"=size 50%\" b.jpg\nOUT is a file that is written, and its end says how: .ora keeps the layers.\nEverything happens in the order of the words, in this folder and below it.\n\n  macaw a.ora =info         what is in it\n  macaw = \"=new 64 64 none\" \"=circle 32 32 30 red\" dot.png\n  macaw commands            all commands on one page\n"
+fn main(fonts, words) {
+    m = mc_begin_all(1400 << 20, 400 << 20)
+    m[M_TOOL] = mc_tools() m[M_STROKE] = mc_strokes() m[M_PATH] = mc_paths()
+    m[M_FONTS] = mc_fonts(fonts)
+    at = find(words, 0, 0) + 1
+    if at >= len(words) { put(2, MA_HELP, "\0") return 0 }
+    o = bytes(200000)
+    n = 0
+    k = 0
+    while at < len(words) {
+        e = find(words, 0, at)
+        w = words[at : e]
+        at = e + 1
+        m[M_WHY] = nil m[M_SAYS] = nil
+        ok = ma_word(m, w, k)
+        if ok == 2 { put(0, 0, w_help(w)) return 0 }
+        if not ok { put(1, "macaw: ", w[0 : mc_least(len(w), 200)], ": ", mc_why(m), "\n\0", o[0 : n]) return 0 }
+        if kind(m[M_SAYS]) == 2 { t = m[M_SAYS] if n + len(t) + 1 < len(o) { paste(o, n, t) o[n + len(t)] = 10 n += len(t) + 1 } }
+        k += 1
+    }
+    put(0, 0, o[0 : n])
+    return 0
+}
+fn mc_why(m) { if kind(m[M_WHY]) == 2 { return m[M_WHY] } return "this did not work" }
+fn w_help(w) { if w == "commands" { return MA_PAGE } return MA_HELP }
+fn ma_word(m, w, k) {
+    if k == 0 and (w == "help" or w == "--help" or w == "-h" or w == "commands") { return 2 }
+    if len(w) == 0 { return 1 }
+    if w[0] == '=' { return mc_do(m, w[1 : len(w)]) }
+    if k > 0 { return mc_write(m, w) }
+    b = read(w)
+    if kind(b) != 2 { return mc_no(m, "there is no such file in this folder") }
+    if mc_ends(w, ".macaw") { return ma_strictly(m, b) }
+    return mc_open_file(m, b, w)
+}
+# Every line has to work, or nothing is written
+fn ma_strictly(m, b) {
+    at = 0
+    n = 1
+    while at < len(b) {
+        e = mc_least(find(b, 10, at), len(b))
+        if not mc_do(m, b[at : e]) { return mc_no(m, join("line ", decimal(n), ": ", mc_why(m))) }
+        at = e + 1
+        n += 1
+    }
+    return 1
+}
