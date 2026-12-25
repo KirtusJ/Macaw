@@ -1,51 +1,52 @@
 # What the window knows. The picture itself is in the core (core/doc.txt); everything done to it goes through mc_do, as a line of text
-const A_M = 0           # the core
-const A_G = 1           # the window, lib/gui.txt of the system
-const A_TOOL = 2
-const A_ZOOM = 3        # 65536: one point of the picture is one of the screen
-const A_SX = 4          # what lies in the upper left corner of the view, in 1/256 points of the picture
-const A_SY = 5
-const A_HAND = 6        # what the mouse is doing, H_... below
-const A_X0 = 7          # where it went down, in 1/256 points of the picture
-const A_Y0 = 8
-const A_OLDX = 9        # where the pointer was, on the screen
-const A_OLDY = 10
-const A_MENU = 11       # which menu is open: 0 none, its number and 1 more
-const A_NAME = 12       # the file, or nil
-const A_CLEAN = 13      # the step that is in the file
-const A_CARD = 14       # what stands on the card: nil, or a list, see cards.txt
-const A_TRIED = 15      # 1: a command is only being tried, and the next one takes its place
-const A_SAYS = 16       # the line below the picture
-const A_BAD = 17        # 1: it says that something went wrong
-const A_HUE = 18        # the colour in the panel: 0 to 1535, and two times 0 to 255
-const A_SAT = 19
-const A_VAL = 20
-const A_SEA = 21        # the points of the colour field, and for which hue
-const A_SEAHUE = 22
-const A_ICONS = 23      # the icons, 24 x 24 points each
-const A_LAYERS = 24     # so many layers are scrolled away
-const A_TAB = 25        # 0 layers, 1 history
-const A_PATH = 26       # places of the lasso or of a line: x and y, 4 bytes each, and how many
-const A_MANY = 27
-const A_NEXT = 28       # an event that was seen and not used, or nil
-const A_ALL = 29        # 1: everything has to be drawn anew
-const A_SHAPE = 30      # box, oval, line, star, by number
-const A_LAST = 31       # the last filter
-const A_HEX = 32        # fields
-const A_ASKS = 33
-const A_SPACE = 34      # 1: the hand holds the picture until the button goes up
-const A_LOG = 35        # the commands so far, and how many bytes
-const A_LOGGED = 36
-const A_GO = 37         # 0: the window goes away
-const A_COPY = 38       # when a copy was made last, and of which step
-const A_COPIED = 39
-const A_FROM = 40       # clone: where from, or -1
-const A_WASX = 41       # the layer when moving began
-const A_WASY = 42
-const A_PRESS = 43      # which bar is being pulled: its box
-const A_TALK = 44       # Taylor: see taylor.txt
-const A_CLIP = 45       # what was copied out of a picture
-const A_COUNT = 46
+const W_M = 0           # the core
+const W_G = 1           # the window, lib/gui.txt of the system
+const W_TOOL = 2
+const W_ZOOM = 3        # 65536: one point of the picture is one of the screen
+const W_SX = 4          # what lies in the upper left corner of the view, in 1/256 points of the picture
+const W_SY = 5
+const W_HAND = 6        # what the mouse is doing, H_... below
+const W_X0 = 7          # where it went down, in 1/256 points of the picture
+const W_Y0 = 8
+const W_OLDX = 9        # where the pointer was, on the screen
+const W_OLDY = 10
+const W_MENU = 11       # which menu is open: 0 none, its number and 1 more
+const W_NAME = 12       # the file, or nil
+const W_CLEAN = 13      # the step that is in the file
+const W_CARD = 14       # what stands on the card: nil, or a list, see cards.txt
+const W_TRIED = 15      # 1: a command is only being tried, and the next one takes its place
+const W_SAYS = 16       # the line below the picture
+const W_BAD = 17        # 1: it says that something went wrong
+const W_HUE = 18        # the colour in the panel: 0 to 1535, and two times 0 to 255
+const W_SAT = 19
+const W_VAL = 20
+const W_SEA = 21        # the points of the colour field, and for which hue
+const W_SEAHUE = 22
+const W_ICONS = 23      # the icons, 24 x 24 points each
+const W_LAYERS = 24     # so many layers are scrolled away
+const W_TAB = 25        # 0 layers, 1 history
+const W_PATH = 26       # places of the lasso or of a line: x and y, 4 bytes each, and how many
+const W_MANY = 27
+const W_NEXT = 28       # an event that was seen and not used, or nil
+const W_ALL = 29        # 1: everything has to be drawn anew
+const W_SHAPE = 30      # box, oval, line, star, by number
+const W_LAST = 31       # the last filter
+const W_HEX = 32        # fields
+const W_ASKS = 33
+const W_SPACE = 34      # 1: the hand holds the picture until the button goes up
+const W_LOG = 35        # the commands so far, and how many bytes
+const W_LOGGED = 36
+const W_GO = 37         # 0: the window goes away
+const W_COPY = 38       # when a copy was made last, and of which step
+const W_COPIED = 39
+const W_FROM = 40       # clone: where from, or -1
+const W_WASX = 41       # the layer when moving began
+const W_WASY = 42
+const W_PRESS = 43      # which bar is being pulled: its box
+const W_TALK = 44       # Taylor: see taylor.txt
+const W_CLIP = 45       # what was copied out of a picture
+const W_ROOM = 46       # room for the line at the bottom: a new text in an old list would keep everything that was made before it
+const W_COUNT = 47
 
 # The tools, in the order of the bar on the left
 const U_MOVE = 0
@@ -71,7 +72,7 @@ data MA_TOOLTIPS = "Drag the layer, or what is selected\0Drag a box. Shift adds,
 # What the mouse is doing
 const J_NOTHING = 0
 const J_STROKE = 1
-const J_DRAG = 2        # from A_X0, A_Y0 to where it is: a shape, a gradient, a selection, a frame
+const J_DRAG = 2        # from W_X0, W_Y0 to where it is: a shape, a gradient, a selection, a frame
 const J_MOVE = 3
 const J_PAN = 4
 const J_LASSO = 5
@@ -96,8 +97,8 @@ const OPTIONS = 40      # the bar below it
 const LEFT = 50
 const RIGHT = 252
 const BOTTOM = 26
-fn ma_view(s) { g = s[A_G] return box(LEFT, TOP + OPTIONS, g[G_WIDE] - LEFT - RIGHT, g[G_HIGH] - TOP - OPTIONS - BOTTOM) }
-fn ma_say(s, t) { s[A_SAYS] = t s[A_BAD] = 0 }
+fn ma_view(s) { g = s[W_G] return box(LEFT, TOP + OPTIONS, g[G_WIDE] - LEFT - RIGHT, g[G_HIGH] - TOP - OPTIONS - BOTTOM) }
+fn ma_say(s, t) { n = mc_least(len(t), 1000) paste(s[W_ROOM], 0, t[0 : n]) s[W_SAYS] = s[W_ROOM][0 : n] s[W_BAD] = 0 }
 fn ma_number(n) { if n < 0 { return join("-", decimal(0 - n)) } return decimal(n) }
 # 1/256 points as text with two digits behind the point
 fn ma_part(v) {
@@ -110,7 +111,7 @@ fn ma_hex(c) { h = "0123456789abcdef" o = bytes(7) o[0] = '#' for i in 0 .. 6 { 
 
 # ---- Commands. Everything goes through here, so everything can be read, kept and done again
 fn ma_do(s, l) {
-    m = s[A_M]
+    m = s[W_M]
     ma_untry(s)
     ok = mc_do(m, l)
     ma_told(s, ok)
@@ -118,30 +119,30 @@ fn ma_do(s, l) {
     return ok
 }
 fn ma_told(s, ok) {
-    m = s[A_M]
-    s[A_ALL] = 1
-    s[A_BAD] = 0
-    if not ok { if kind(m[M_WHY]) == 2 { s[A_SAYS] = join(m[M_WHY]) } else { s[A_SAYS] = "this did not work" } s[A_BAD] = 1 return 0 }
-    if kind(m[M_SAYS]) == 2 { s[A_SAYS] = join(m[M_SAYS]) }
+    m = s[W_M]
+    s[W_ALL] = 1
+    s[W_BAD] = 0
+    if not ok { if kind(m[M_WHY]) == 2 { ma_say(s, m[M_WHY]) } else { ma_say(s, "this did not work") } s[W_BAD] = 1 return 0 }
+    if kind(m[M_SAYS]) == 2 { ma_say(s, m[M_SAYS]) }
 }
 # What was only tried goes away again
-fn ma_untry(s) { if s[A_TRIED] { s[A_TRIED] = 0 mc_undo(s[A_M]) s[A_ALL] = 1 } }
+fn ma_untry(s) { if s[W_TRIED] { s[W_TRIED] = 0 mc_undo(s[W_M]) s[W_ALL] = 1 } }
 fn ma_try(s, l) {
     ma_untry(s)
-    m = s[A_M]
+    m = s[W_M]
     at = m[M_AT]
     ok = mc_do(m, l)
-    if ok and m[M_AT] != at { s[A_TRIED] = 1 }
-    if not ok { ma_told(s, 0) } else { s[A_ALL] = 1 s[A_BAD] = 0 }
+    if ok and m[M_AT] != at { s[W_TRIED] = 1 }
+    if not ok { ma_told(s, 0) } else { s[W_ALL] = 1 s[W_BAD] = 0 }
     return ok
 }
-fn ma_keep(s, l) { s[A_TRIED] = 0 ma_log(s, l) s[A_ALL] = 1 }
+fn ma_keep(s, l) { s[W_TRIED] = 0 ma_log(s, l) s[W_ALL] = 1 }
 fn ma_log(s, l) {
-    b = s[A_LOG]
-    n = s[A_LOGGED]
+    b = s[W_LOG]
+    n = s[W_LOGGED]
     # the oldest half goes when it is full
     if n + len(l) + 1 > len(b) { if len(l) * 2 > len(b) { return 0 } k = find(b, 10, len(b) / 2) + 1 if k < n { t = join(b[k : n]) paste(b, 0, t) n -= k } else { n = 0 } }
     paste(b, n, l)
     b[n + len(l)] = 10
-    s[A_LOGGED] = n + len(l) + 1
+    s[W_LOGGED] = n + len(l) + 1
 }

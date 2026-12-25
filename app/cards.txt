@@ -20,25 +20,25 @@ fn ma_card_new(s, k, title) {
     l[C_DOES] = "" l[C_BARS] = "" l[C_TAIL] = "" l[C_THEN] = ""
     l[C_VALUES] = bytes(64)
     l[C_WAY] = 0 l[C_SIDE] = 0
-    s[A_CARD] = l
-    s[A_ALL] = 1
+    s[W_CARD] = l
+    s[W_ALL] = 1
     return l
 }
-fn ma_card_gone(s) { s[A_CARD] = nil s[A_G][G_FIELD] = 0 s[A_ALL] = 1 }
+fn ma_card_gone(s) { s[W_CARD] = nil s[W_G][G_FIELD] = 0 s[W_ALL] = 1 }
 # Opens the card with this name
 fn ma_card(s, n) {
-    if n == "name" { l = ma_card_new(s, 3, "The name of this layer") l[C_DOES] = "layer name " l[C_LINE] = line_of(mc_name(s[A_M], mc_now(s[A_M])), 47) s[A_G][G_FIELD] = l[C_LINE] return 0 }
-    if n == "command" { l = ma_card_new(s, 3, "A command") l[C_LINE] = line_of("", 400) s[A_G][G_FIELD] = l[C_LINE] return 0 }
+    if n == "name" { l = ma_card_new(s, 3, "The name of this layer") l[C_DOES] = "layer name " l[C_LINE] = line_of(mc_name(s[W_M], mc_now(s[W_M])), 47) s[W_G][G_FIELD] = l[C_LINE] return 0 }
+    if n == "command" { l = ma_card_new(s, 3, "A command") l[C_LINE] = line_of("", 400) s[W_G][G_FIELD] = l[C_LINE] return 0 }
     if n == "keys" or n == "about" { l = ma_card_new(s, 5, "Keys") l[C_DOES] = n if n == "about" { l[C_TITLE_] = "Macaw" } return 0 }
     i = 0
     loop { t = ma_line(MA_CARDS, i) if ma_part_of(t, 0) == n { break } i += 1 }
-    if n != "new" and mc_width(s[A_M]) == 0 { ma_say(s, "There is no picture yet") return 0 }
+    if n != "new" and mc_width(s[W_M]) == 0 { ma_say(s, "There is no picture yet") return 0 }
     l = ma_card_new(s, n == "new", ma_part_of(t, 1))
     l[C_DOES] = ma_part_of(t, 2)
     l[C_BARS] = ma_part_of(t, 3)
     if count(t, '|') == 4 { l[C_TAIL] = ma_part_of(t, 4) }
     for i in 0 .. count(l[C_BARS], ';') { set8(l[C_VALUES], i * 8, ma_bar_says(l, i, 3)) }
-    if n == "size" or n == "frame" { set8(l[C_VALUES], 0, mc_width(s[A_M])) set8(l[C_VALUES], 8, mc_height(s[A_M])) } else if n != "new" { ma_card_tries(s, l) }
+    if n == "size" or n == "frame" { set8(l[C_VALUES], 0, mc_width(s[W_M])) set8(l[C_VALUES], 8, mc_height(s[W_M])) } else if n != "new" { ma_card_tries(s, l) }
 }
 # Bar i: its part k as a number
 fn ma_bar_text(l, i, k) {
@@ -62,16 +62,16 @@ fn ma_card_command(s, l) {
 fn ma_with_colours(s, t) {
     k = find(t, '@', 0)
     if k == len(t) { return t }
-    c = s[A_M][M_TOOL][T_COLOUR]
-    if t[k + 1] == 'g' { c = s[A_M][M_TOOL][T_GROUND] }
+    c = s[W_M][M_TOOL][T_COLOUR]
+    if t[k + 1] == 'g' { c = s[W_M][M_TOOL][T_GROUND] }
     return ma_with_colours(s, join(t[0 : k], ma_hex(c), t[k + 2 : len(t)]))
 }
-fn ma_card_tries(s, l) { if l[C_KIND] == 0 or l[C_KIND] == 2 { ma_try(s, ma_card_command(s, l)) l[C_COLOURIS] = s[A_M][M_TOOL][T_COLOUR] } }
+fn ma_card_tries(s, l) { if l[C_KIND] == 0 or l[C_KIND] == 2 { ma_try(s, ma_card_command(s, l)) l[C_COLOURIS] = s[W_M][M_TOOL][T_COLOUR] } }
 
 # ---- What a card looks like
 fn ma_card_box(s) {
     v = ma_view(s)
-    l = s[A_CARD]
+    l = s[W_CARD]
     h = 96 + count(l[C_BARS], ';') * 32
     w = 320
     k = l[C_KIND]
@@ -81,22 +81,24 @@ fn ma_card_box(s) {
     if k == 4 { h = 130 w = 420 }
     if k == 5 { h = 470 w = 460 }
     if k == 6 { h = 330 w = 440 }
+    # hers stands at the bottom, so that the picture is seen
+    if k == 6 { return box(bx(v) + (bw(v) - w) / 2, by(v) + bh(v) - h - 14, w, h) }
     if k == 1 or k > 2 { return box(bx(v) + (bw(v) - w) / 2, by(v) + mc_most((bh(v) - h) / 3, 0), w, h) }
     return box(bx(v) + bw(v) - w - 14, by(v) + 14, w, h)
 }
 fn ma_card_has(s) {
-    g = s[A_G]
+    g = s[W_G]
     e = g[G_EVENT]
     if e == E_KEY { return 1 }
     # a question has to be answered first
-    if s[A_CARD][C_KIND] == 4 { return e == E_DOWN or e == E_UP or e == E_WHEEL }
-    if s[A_HAND] == J_BAR and within(ma_card_box(s), bx(s[A_PRESS]), by(s[A_PRESS])) { return 1 }
+    if s[W_CARD][C_KIND] == 4 { return e == E_DOWN or e == E_UP or e == E_WHEEL }
+    if s[W_HAND] == J_BAR and within(ma_card_box(s), bx(s[W_PRESS]), by(s[W_PRESS])) { return 1 }
     return within(ma_card_box(s), g[G_X], g[G_Y])
 }
 fn ma_card_shown(s) {
-    g = s[A_G]
+    g = s[W_G]
     c = g[G_C]
-    l = s[A_CARD]
+    l = s[W_CARD]
     b = ma_card_box(s)
     veil(c, moved(b, 4, 6), 0, 100)
     pill(c, box(bx(b) - 1, by(b) - 1, bw(b) + 2, bh(b) + 2), 0x454c5c, 11)
@@ -122,12 +124,12 @@ fn ma_card_shown(s) {
 }
 fn ma_card_bar(s, l, i, b) {
     v = get8(l[C_VALUES], i * 8)
-    n = ma_bar(s, b, ma_bar_text(l, i, 0), v, ma_bar_says(l, i, 1) & 0xffffffff | ma_bar_says(l, i, 2) << 32)
+    n = ma_bar(s, b, ma_bar_text(l, i, 0), ma_range(v, ma_bar_says(l, i, 1) & 0xffffffff | ma_bar_says(l, i, 2) << 32))
     if n == v { return 0 }
     set8(l[C_VALUES], i * 8, n)
     # width and height stay together when a picture gets another size
-    if l[C_DOES] == "size" { o = 8 - i * 8 a = mc_width(s[A_M]) e = mc_height(s[A_M]) if i == 1 { a = e e = mc_width(s[A_M]) } set8(l[C_VALUES], o, mc_within(mc_over_(n * e, a), 1, 8192)) }
-    s[A_ALL] = 1
+    if l[C_DOES] == "size" { o = 8 - i * 8 a = mc_width(s[W_M]) e = mc_height(s[W_M]) if i == 1 { a = e e = mc_width(s[W_M]) } set8(l[C_VALUES], o, mc_within(mc_over_(n * e, a), 1, 8192)) }
+    s[W_ALL] = 1
     ma_card_tries(s, l)
 }
 fn ma_card_does(s, l) {
@@ -141,40 +143,40 @@ fn ma_card_does(s, l) {
     if l[C_KIND] == 1 {
         t = ma_card_command(s, l)
         ma_card_gone(s)
-        if ma_changed(s) and mc_width(s[A_M]) > 0 { ma_sure(s, join("=", t)) return 0 }
+        if ma_changed(s) and mc_width(s[W_M]) > 0 { ma_sure(s, join("=", t)) return 0 }
         ma_new(s, t)
         return 0
     }
     t = ma_card_command(s, l)
-    if s[A_TRIED] { ma_keep(s, t) } else { ma_do(s, t) }
-    if l[C_KIND] == 0 { s[A_LAST] = t }
+    if s[W_TRIED] { ma_keep(s, t) } else { ma_do(s, t) }
+    if l[C_KIND] == 0 { s[W_LAST] = t }
     ma_card_gone(s)
 }
-fn ma_new(s, t) { if ma_do(s, t) { s[A_NAME] = nil s[A_CLEAN] = s[A_M][M_AT] ma_fit(s) } }
+fn ma_new(s, t) { if ma_do(s, t) { s[W_NAME] = nil s[W_CLEAN] = s[W_M][M_AT] ma_fit(s) } }
 data MA_SIZES = "1280 800\0" "1920 1080\0" "1080 1080\0" "512 512\0" "64 64\0" "2480 3508\0"
 data MA_SIZENAMES = "Desk\0Screen\0Square\0Icon\0Tiny\0A4\0"
 fn ma_new_fields(s, l, x, y) {
-    r = ma_choice(s[A_G], box(x, y, 288, 26), MA_SIZENAMES, -1)
-    if r >= 0 { q = mc_line(mc_nth(MA_SIZES, r)) set8(l[C_VALUES], 0, mc_num(q, 1, 1)) set8(l[C_VALUES], 8, mc_num(q, 1, 1)) s[A_ALL] = 1 }
-    r = ma_choice(s[A_G], box(x, y + 34, 288, 26), "White\0Clear\0Black\0Colour\0", l[C_WAY])
-    if r >= 0 { l[C_WAY] = r s[A_ALL] = 1 }
+    r = ma_choice(s[W_G], box(x, y, 288, 26), MA_SIZENAMES, -1)
+    if r >= 0 { q = mc_line(mc_nth(MA_SIZES, r)) set8(l[C_VALUES], 0, mc_num(q, 1, 1)) set8(l[C_VALUES], 8, mc_num(q, 1, 1)) s[W_ALL] = 1 }
+    r = ma_choice(s[W_G], box(x, y + 34, 288, 26), "White\0Clear\0Black\0Colour\0", l[C_WAY])
+    if r >= 0 { l[C_WAY] = r s[W_ALL] = 1 }
     return y + 72
 }
 # A question before something is lost. then: what happens if the answer is yes
 fn ma_sure(s, then) { l = ma_card_new(s, 4, "Not saved yet") l[C_THEN] = then }
 fn ma_card_asks(s, l, b) {
-    g = s[A_G]
+    g = s[W_G]
     left(g[G_C], box(bx(b) + 16, by(b) + 42, 10, 30), "There are changes that are in no file.", Z_INK)
     y = by(b) + bh(b) - 42
     r = bx(b) + bw(b) - 16
-    if ma_button(g, box(r - 388, y, 130, 28), "Throw away", 0) { ma_card_gone(s) s[A_CLEAN] = s[A_M][M_AT] ma_act(s, l[C_THEN]) return 0 }
+    if ma_button(g, box(r - 388, y, 130, 28), "Throw away", 0) { ma_card_gone(s) s[W_CLEAN] = s[W_M][M_AT] ma_act(s, l[C_THEN]) return 0 }
     if ma_button(g, box(r - 190, y, 90, 28), "Cancel", 0) or key(g, K_ESC) { ma_card_gone(s) return 0 }
     if ma_button(g, box(r - 92, y, 92, 28), "Save", 1) or key(g, K_ENTER) { ma_card_gone(s) if ma_save(s, 0) { ma_act(s, l[C_THEN]) } }
 }
 data MA_ABOUT = "Macaw paints with commands: whatever you do is a line of text that can be read, kept and done again.\n\nWritten in Canary and Humboldt for Tailorbird OS, by Claude for Kirtus Justus. The mascot is Rodrick, a scarlet macaw.\n\nThe letters are IBM Plex (SIL Open Font License 1.1).\n"
 data MA_KEYTEXT = "V move   M box   L lasso   W wand   C crop\nB brush   E eraser   S clone   G bucket   U gradient\nX shape   Y line   T text   I pipette   H hand\n\n[ and ]   size of the brush\nSpace   hold the picture\nD   black and white     Q   the two colours change places\nWheel   larger and smaller     Shift and wheel   up and down\nArrows   move the layer by one point, with Shift by ten\n1 to 9, 0   opacity of the brush: 10 to 100\nCtrl Z   back     Ctrl Shift Z   forward again\nShift adds to a selection, Alt takes away\n"
 fn ma_card_reads(s, l, b) {
-    g = s[A_G]
+    g = s[W_G]
     y = by(b) + 50
     if l[C_DOES] == "keys" { t = MA_KEYTEXT for i in 0 .. count(t, 10) { left(g[G_C], box(bx(b) + 16, y, 10, 24), ma_line(t, i), Z_INK) y += 28 } }
     else { ma_paragraphs(s, MA_ABOUT, box(bx(b) + 16, y, bw(b) - 32, 330)) }
@@ -182,7 +184,7 @@ fn ma_card_reads(s, l, b) {
 }
 # Text in lines that fit, a word at a time
 fn ma_paragraphs(s, t, b) {
-    c = s[A_G][G_C]
+    c = s[W_G][G_C]
     y = by(b)
     i = 0
     while i < len(t) and y + 22 <= by(b) + bh(b) {
@@ -207,7 +209,7 @@ fn ma_fits(c, t, w) {
 # ---- Words in the picture
 # x, y: where they begin, in 1/256 points. Both 0: the words of the layer that is worked on
 fn ma_text_card(s, x, y) {
-    m = s[A_M]
+    m = s[W_M]
     i = mc_now(m)
     l = ma_card_new(s, 2, "Text")
     l[C_BARS] = "Size,1,2000,48;Turn,-180,180,0;Lines %,10,400,120;"
@@ -225,13 +227,13 @@ fn ma_text_card(s, x, y) {
         ma_colour_is(s, mc_l(m, i, L_P + 48))
     }
     l[C_LINE] = line_of(t, 280)
-    s[A_G][G_FIELD] = l[C_LINE]
+    s[W_G][G_FIELD] = l[C_LINE]
     l[C_COLOURIS] = m[M_TOOL][T_COLOUR]
 }
 fn ma_escaped(t) { o = "" a = 0 for i in 0 .. len(t) { if t[i] == 10 { o = join(o, t[a : i], "\\n") a = i + 1 } if t[i] == '"' or t[i] == 92 { o = join(o, t[a : i], "\\") a = i } } return join(o, t[a : len(t)]) }
 fn ma_text_command(s, l) {
     v = l[C_VALUES]
-    return join(join(l[C_DOES], "\"", ma_quoted(line_text(l[C_LINE])), "\" ", decimal(get8(v, 0))), join(" ", mc_nth(MC_FONTS_ARE, l[C_WAY]), " ", mc_nth("left\0middle\0right\0", l[C_SIDE])), join(" turn ", ma_number(get8(v, 8)), " lines ", decimal(get8(v, 16))), join(" ", ma_hex(s[A_M][M_TOOL][T_COLOUR])))
+    return join(join(l[C_DOES], "\"", ma_quoted(line_text(l[C_LINE])), "\" ", decimal(get8(v, 0))), join(" ", mc_nth(MC_FONTS_ARE, l[C_WAY]), " ", mc_nth("left\0middle\0right\0", l[C_SIDE])), join(" turn ", ma_number(get8(v, 8)), " lines ", decimal(get8(v, 16))), join(" ", ma_hex(s[W_M][M_TOOL][T_COLOUR])))
 }
 # What was typed: \n is a new line, other quotation marks get their stroke
 fn ma_quoted(t) {
@@ -242,15 +244,15 @@ fn ma_quoted(t) {
     return join(o, t[a : len(t)])
 }
 fn ma_text_fields(s, l, x, y) {
-    g = s[A_G]
+    g = s[W_G]
     f = l[C_LINE]
     old = join(line_text(f))
     if field(g, box(x, y, 288, 32), f, "Type here. \\n is a new line") { ma_card_does(s, l) return y }
-    again_ = old != line_text(f) or l[C_COLOURIS] != s[A_M][M_TOOL][T_COLOUR]
+    again_ = old != line_text(f) or l[C_COLOURIS] != s[W_M][M_TOOL][T_COLOUR]
     r = ma_choice(g, box(x, y + 40, 288, 25), "Sans\0Bold\0Mono\0Serif\0", l[C_WAY])
     if r >= 0 { l[C_WAY] = r again_ = 1 }
     r = ma_choice(g, box(x, y + 72, 288, 25), "Left\0Middle\0Right\0", l[C_SIDE])
     if r >= 0 { l[C_SIDE] = r again_ = 1 }
-    if again_ { if len(line_text(f)) > 0 { ma_card_tries(s, l) } else { ma_untry(s) l[C_COLOURIS] = s[A_M][M_TOOL][T_COLOUR] } }
+    if again_ { if len(line_text(f)) > 0 { ma_card_tries(s, l) } else { ma_untry(s) l[C_COLOURIS] = s[W_M][M_TOOL][T_COLOUR] } }
     return y + 106
 }

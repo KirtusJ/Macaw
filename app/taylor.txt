@@ -1,0 +1,240 @@
+# Taylor and Macaw. She gets the list of commands, what the picture is made of in words, and what the person wants. She answers with commands, and each is
+# carried out as it comes, so the picture grows while one looks. Everything she does can be taken back with one click, and changed by hand like everything else.
+# She cannot open or write files from here, cannot throw a picture away, and sees no point of it: only the description that `info` gives.
+const Y_JOB = 0         # the number of the question at the models and 1 more, or 0
+const Y_TEXT = 1        # her answer so far
+const Y_LONG = 2
+const Y_READ = 3        # how much of it was done
+const Y_FROM = 4        # the step before she began
+const Y_ROUND = 5
+const Y_FAULTS = 6      # what did not work, for her
+const Y_FAULTY = 7
+const Y_GOOD = 8        # how many commands worked
+const Y_SAID = 9        # room for what she says, and how much it is
+const Y_SAIDLONG = 10
+const Y_LINE = 11       # the field
+const Y_BIRDS = 12      # six pictures of her
+const Y_TALKED = 13     # what was said before, for the next question
+const Y_TALKEDLONG = 14
+const Y_STATE = 15      # 0 she waits for a wish, 1 she works, 2 she is ready, 3 it did not work
+const Y_WISH = 16
+const Y_COUNT = 17
+const Y_ROUNDS = 3      # so often she can put right what did not work
+data MA_GUIDE = "You are Taylor. You paint in Macaw, an editor for pictures, by commands. Your answer consists of commands only, one in each line, without marks around them. At the end one line that begins with `say ` and tells the person in one sentence what you made.\n\nPlaces are x y in points from the upper left corner. x grows to the right, y grows down. Colours are #rrggbb or #rrggbbaa. Words with spaces stand between \". Everything can have parts of points, like 10.5.\n\nA picture\n- new W H COLOUR: only if there is none yet. At most 4096 on a side. COLOUR can be none\n- size W H, frame W H, crop X Y W H, turn 90 all, mirror across all\n\nLayers, painted from the lowest to the highest. Give every part of the picture that somebody may want to change a layer of its own, with a name\n- layer new NAME: an empty one above the one that is worked on\n- layer pick NAME, layer name NAME, layer delete, layer up, layer down, layer copy, layer merge\n- layer hold: it is seen only where the layer below is. layer free ends that\n- opacity 0 to 100, way normal|multiply|screen|overlay|soft|hard|dodge|burn|darken|lighten|color|luminosity|plus: how the layer meets those below\n\nShapes, on the layer that is worked on\n- box X Y W H [ROUND] COLOUR, oval X Y W H COLOUR, circle X Y RADIUS COLOUR\n- shape X Y RADIUS CORNERS [INNER% [TURN]] COLOUR: 100 100 50 5 45 0 is a star\n- path \"M 10 10 L 90 10 C 90 50 50 90 10 90 Z\" COLOUR: all commands of an SVG path\n- line X Y X Y ... COLOUR wide W, smooth X Y X Y ... COLOUR wide W: a soft curve through all places\n- behind a filled shape can stand: edge COLOUR WIDTH. With `only` it has just the edge\n\nPaint\n- ramp X Y X Y straight|round|mirrored COLOUR COLOUR ...: a gradient over the whole layer, or over what is selected. #rrggbb00 at the end lets it fade\n- brush SIZE HARD% OPACITY%, then stroke COLOUR X Y X Y ...; erase X Y X Y ...; fill COLOUR; bucket X Y COLOUR\n- select box X Y W H | oval X Y W H | path \"...\" | layer | invert | none, each with add, less or both behind it; select soft N, select grow N\n\nWords\n- text X Y \"WORDS\" SIZE COLOUR sans|bold|mono|serif left|middle|right turn DEGREES: a layer of its own. X Y is where the first line stands\n\nWhat changes a layer\n- blur N, sharpen N, grain %, squares N, shadow X Y SOFT COLOUR, outline WIDTH COLOUR\n- move X Y, turn DEGREES, stretch %, mirror across|down\n- light L C, hue DEGREES COLOUR% LIGHT%, levels BLACK WHITE, warm W, invert, grey. With `adjust ` in front it becomes a layer that changes everything below it\n\nThere are no files, no undo and no questions here. Plan the picture first: ground, large shapes, light and shadow, details. Use many shapes, soft light from one side, few colours that belong together. If something is to be changed, change only that.\n"
+
+fn ma_taylor_begins(s) {
+    t = s[W_TALK]
+    if kind(t) != 3 {
+        t = list(Y_COUNT)
+        s[W_TALK] = t
+        for i in 0 .. Y_COUNT { t[i] = 0 }
+        t[Y_TEXT] = bytes(131072)
+        t[Y_FAULTS] = bytes(4096)
+        t[Y_SAID] = bytes(600)
+        t[Y_TALKED] = bytes(24576)
+        t[Y_WISH] = bytes(600)
+        t[Y_LINE] = line_of("", 500)
+        l = list(6)
+        for i in 0 .. 6 { l[i] = ma_half(sprite(host(5, 12, join("taylor/", mc_nth("rest0\0work0\0work1\0work2\0work3\0done0\0", i), ".sprite"), 0))) }
+        t[Y_BIRDS] = l
+    }
+    l = ma_card_new(s, 6, "Taylor")
+    if t[Y_STATE] != 1 { t[Y_STATE] = 0 }
+    s[W_G][G_FIELD] = t[Y_LINE]
+}
+# A picture of her, half as large
+fn ma_half(p) {
+    if kind(p) != 3 { return p }
+    w = p[1] / 2
+    h = p[2] / 2
+    o = list(3)
+    o[0] = bytes(w * h * 4) o[1] = w o[2] = h
+    n = bytes(64)
+    set8(n, 0, p[1]) set8(n, 8, p[2]) set8(n, 40, 512)
+    for y in 0 .. h { set8(n, 16, y * 512) set8(n, 24, y * 512 + 512) host(5, "mc_smaller", o[0][y * w * 4 : (y + 1) * w * 4], p[0], n) }
+    return o
+}
+fn ma_taylor_says(t, x) { n = mc_least(len(x), 600) paste(t[Y_SAID], 0, x[0 : n]) t[Y_SAIDLONG] = n }
+
+# ---- Asking
+fn ma_taylor_asks(s) {
+    t = s[W_TALK]
+    w = line_text(t[Y_LINE])
+    if len(w) == 0 { return 0 }
+    ma_untry(s)
+    t[Y_FROM] = s[W_M][M_AT]
+    if mc_width(s[W_M]) == 0 { t[Y_FROM] = -1 }
+    t[Y_ROUND] = 0
+    t[Y_GOOD] = 0
+    ma_taylor_talks(t, join("The picture now:\n", mc_described(s[W_M]), join("\nWhat I want: ", w)))
+    line_set(t[Y_LINE], "")
+    ma_taylor_sends(s)
+}
+# One more turn of the talk: the person's and hers follow each other. The oldest go when there is no room
+fn ma_taylor_talks(t, x) {
+    b = t[Y_TALKED]
+    n = t[Y_TALKEDLONG]
+    x = x[0 : mc_least(len(x), 9000)]
+    while n + len(x) + 1 > len(b) { k = find(b, 30, find(b, 30, 0) + 1) + 1 if k >= n { n = 0 break } c = join(b[k : n]) paste(b, 0, c) n -= k }
+    paste(b, n, x)
+    b[n + len(x)] = 30
+    t[Y_TALKEDLONG] = n + len(x) + 1
+}
+fn ma_taylor_sends(s) {
+    t = s[W_TALK]
+    t[Y_LONG] = 0
+    t[Y_READ] = 0
+    t[Y_FAULTY] = 0
+    ma_taylor_says(t, "")
+    j = ask(MODELS | M_ASK << 8, ma_model(), join(MA_GUIDE, "\x1e", t[Y_TALKED][0 : t[Y_TALKEDLONG]]), 6000)
+    if kind(j) != 1 {
+        t[Y_STATE] = 3
+        w = "There is no model I could ask. Settings, Models has a place for one."
+        if kind(j) == 2 { w = join("The model was not asked: ", j) }
+        ma_taylor_says(t, w)
+        # the wish was not heard, so it is no part of the talk
+        t[Y_TALKEDLONG] = 0
+        s[W_ALL] = 1
+        return 0
+    }
+    t[Y_JOB] = j + 1
+    t[Y_STATE] = 1
+    s[W_ALL] = 1
+}
+# The first in the list, as everywhere in the system
+fn ma_model() {
+    d = ask(MODELS | M_LIST << 8, nil, nil, nil)
+    if kind(d) != 2 { return "" }
+    return d[0 : mc_least(find(d, '|', 0), find(d, 10, 0))]
+}
+
+# ---- While she works: whatever has come is carried out, line by line
+fn ma_taylor_goes(s) {
+    t = s[W_TALK]
+    d = ask(MODELS | M_MORE << 8, t[Y_JOB] - 1, now() + 30000000, nil)
+    if kind(d) == 0 { return 0 }
+    if kind(d) == 2 { if len(d) > 0 {
+        n = mc_least(len(d), len(t[Y_TEXT]) - t[Y_LONG])
+        paste(t[Y_TEXT], t[Y_LONG], d[0 : n])
+        t[Y_LONG] = t[Y_LONG] + n
+        ma_taylor_lines(s, 0)
+        if n < len(d) { ma_taylor_ends(s, "her answer was too long") }
+        return 0
+    } }
+    ma_taylor_lines(s, 1)
+    h = ask(MODELS | M_HOW << 8, t[Y_JOB] - 1, nil, nil)
+    w = ""
+    if kind(h) == 2 { w = h[0 : find(h, 10, 0)] }
+    ma_taylor_ends(s, join(w))
+}
+# last_: also what has no end of line yet
+fn ma_taylor_lines(s, last_) {
+    t = s[W_TALK]
+    n = t[Y_LONG]
+    done = 0
+    while t[Y_READ] < n and done < 40 {
+        e = find(t[Y_TEXT], 10, t[Y_READ])
+        if e >= n { if not last_ { break } e = n }
+        l = t[Y_TEXT][t[Y_READ] : e]
+        t[Y_READ] = e + 1
+        done += 1
+        ma_taylor_line(s, t, l)
+    }
+    # more than fits into one go: the next time
+    if last_ and t[Y_READ] < n { ma_taylor_lines(s, 1) }
+    if done > 0 { s[W_ALL] = 1 }
+}
+fn ma_taylor_line(s, t, l) {
+    while len(l) > 0 { if l[len(l) - 1] > ' ' { break } l = l[0 : len(l) - 1] }
+    i = 0
+    while i < len(l) { if l[i] > ' ' { break } i += 1 }
+    l = l[i : len(l)]
+    if len(l) == 0 { return 0 }
+    # marks around the answer, and remarks
+    if l[0] == '`' { return 0 }
+    if len(l) > 4 { if l[0 : 4] == "say " { ma_taylor_says(t, ma_only_text(l[4 : len(l)])) return 0 } }
+    m = s[W_M]
+    small = mc_width(m) == 0
+    if mc_guest(m, l) { t[Y_GOOD] = t[Y_GOOD] + 1 ma_log(s, l) if small { ma_fit(s) s[W_NAME] = nil } return 0 }
+    ma_fault(t, join(l[0 : mc_least(len(l), 120)], ": ", m[M_WHY], "\n"))
+}
+fn ma_fault(t, x) { n = mc_least(len(x), len(t[Y_FAULTS]) - t[Y_FAULTY]) paste(t[Y_FAULTS], t[Y_FAULTY], x[0 : n]) t[Y_FAULTY] = t[Y_FAULTY] + n }
+# What she says is text, whatever is in it
+fn ma_only_text(x) { x = join(x) for i in 0 .. len(x) { if x[i] < 32 or x[i] == 127 { x[i] = 32 } } return x }
+fn ma_taylor_ends(s, why) {
+    t = s[W_TALK]
+    ask(MODELS | M_LEAVE << 8, t[Y_JOB] - 1, nil, nil)
+    t[Y_JOB] = 0
+    s[W_ALL] = 1
+    ma_taylor_talks(t, t[Y_TEXT][0 : t[Y_LONG]])
+    # what did not work goes back to her, a few times
+    if len(why) == 0 and t[Y_FAULTY] > 0 and t[Y_ROUND] < Y_ROUNDS - 1 {
+        t[Y_ROUND] = t[Y_ROUND] + 1
+        ma_taylor_talks(t, join("Everything else was done. These lines did not work:\n", t[Y_FAULTS][0 : t[Y_FAULTY]], join("The picture now:\n", mc_described(s[W_M]), "\nSend only what is still missing.")))
+        ma_taylor_sends(s)
+        return 0
+    }
+    t[Y_STATE] = 2
+    if t[Y_GOOD] == 0 { t[Y_STATE] = 3 }
+    if len(why) > 0 { ma_taylor_says(t, join("It ended early: ", why)) }
+    if t[Y_SAIDLONG] == 0 { ma_taylor_says(t, mc_nth("Done.\0There was no command in the answer.\0", t[Y_STATE] == 3)) }
+}
+fn ma_taylor_stops(s) { t = s[W_TALK] if t[Y_JOB] > 0 { t[Y_ROUND] = Y_ROUNDS ma_taylor_ends(s, "you stopped it") } }
+fn ma_taylor_works(s) { t = s[W_TALK] if kind(t) != 3 { return 0 } return t[Y_JOB] > 0 }
+# All that she did goes away
+fn ma_taylor_back(s) {
+    t = s[W_TALK]
+    if t[Y_FROM] < 0 { mc_none(s[W_M]) s[W_CLEAN] = 0 } else { ma_go_to(s, t[Y_FROM]) }
+    t[Y_STATE] = 0
+    t[Y_TALKEDLONG] = 0
+    s[W_ALL] = 1
+}
+
+# ---- Her card
+fn ma_taylor_card(s, l, b) {
+    g = s[W_G]
+    c = g[G_C]
+    t = s[W_TALK]
+    k = t[Y_STATE]
+    i = 0
+    if k == 1 { i = 1 + now() / 160000000 % 4 }
+    if k == 2 { i = 5 }
+    p = t[Y_BIRDS][i]
+    if kind(p) == 3 { put_sprite(c, p, bx(b) + bw(b) - p[1] - 8, by(b) + 30) }
+    x = bx(b) + 16
+    y = by(b) + 44
+    w = bw(b) - 32
+    if k == 0 {
+        ma_paragraphs(s, "Say what you want to see. I paint it with commands, and you can change every part of it afterwards.", box(x, y, w - 120, 90))
+    } else {
+        if k == 1 { left(c, box(x, y, 200, 22), join("Painting. ", decimal(t[Y_GOOD]), " commands so far"), Z_GOLD) } else { ma_paragraphs(s, t[Y_SAID][0 : t[Y_SAIDLONG]], box(x, y, w - 120, 90)) }
+    }
+    ma_taylor_last(s, t, box(x, y + 96, w, 92))
+    y = by(b) + bh(b) - 84
+    if k != 1 { if field(g, box(x, y, w, 32), t[Y_LINE], mc_nth("a lighthouse at night, with a warm light\0now make it stormy\0", k > 1)) { ma_taylor_asks(s) return 0 } }
+    y += 42
+    r = bx(b) + bw(b) - 16
+    if k == 1 { if ma_button(g, box(r - 92, y, 92, 28), "Stop", 1) or key(g, K_ESC) { ma_taylor_stops(s) } return 0 }
+    if ma_button(g, box(r - 92, y, 92, 28), "Ask", 1) { ma_taylor_asks(s) return 0 }
+    if ma_button(g, box(r - 190, y, 90, 28), mc_nth("Close\0Keep\0", k > 1 and t[Y_GOOD] > 0), 0) or key(g, K_ESC) { ma_card_gone(s) return 0 }
+    if k > 1 and t[Y_GOOD] > 0 { if ma_button(g, box(r - 306, y, 108, 28), "Take it back", 0) { ma_taylor_back(s) } }
+}
+# The last commands that came, as they are
+fn ma_taylor_last(s, t, b) {
+    c = s[W_G][G_C]
+    n = mc_least(t[Y_READ], t[Y_LONG])
+    if n == 0 { return 0 }
+    pill(c, b, 0x191c23, 6)
+    face(s[W_G], MONO | 13 << 8)
+    e = n
+    if e > 0 { if t[Y_TEXT][e - 1] == 10 { e -= 1 } }
+    y = by(b) + bh(b) - 24
+    while y >= by(b) and e > 0 {
+        a = e
+        while a > 0 { if t[Y_TEXT][a - 1] == 10 { break } a -= 1 }
+        left(c, box(bx(b) + 10, y, 10, 22), fitting(c, ma_only_text(t[Y_TEXT][a : e]), bw(b) - 20), 0xa9c7e8)
+        e = mc_most(a - 1, 0)
+        y -= 22
+    }
+    face(s[W_G], SANS | 14 << 8)
+}

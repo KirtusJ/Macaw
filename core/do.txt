@@ -184,7 +184,7 @@ fn mc_do(m, l) {
     r = mc_line(l)
     w = mc_word(r)
     if len(w) == 0 { return 1 }
-    if w[0] == '#' { return 1 }
+    if w[0] == '#' { if len(w) == 7 { return mc_shape_line(m, l, r) } return 1 }
     k = mc_verb(w)
     if k < 0 { return mc_no(m, join("there is no command `", w[0 : mc_least(len(w), 40)], "`")) }
     if mc_width(m) == 0 and k != V_NEW and k != V_OPEN and k != V_INFO and (k < V_COLOUR or k > V_SET) { return mc_no(m, "there is no picture yet. `new 800 600` makes one") }

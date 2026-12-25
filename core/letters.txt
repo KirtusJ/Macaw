@@ -5,7 +5,7 @@ const G_GLYF = 1
 const G_LOCA = 2
 const G_CMAP = 3
 const G_HMTX = 4
-const G_WIDE = 5            # how many letters have a width of their own
+const G_METRICS = 5            # how many letters have a width of their own
 const G_LONG = 6            # places in LOCA have 4 bytes
 const G_UNITS = 7           # so many units is one size
 const G_UP = 8
@@ -26,7 +26,7 @@ fn mc_font(b) {
     f[G_HMTX] = mc_font_part(b, "hmtx")
     f[G_CMAP] = mc_font_table(b, mc_font_part(b, "cmap"))
     if f[G_GLYF] == 0 or f[G_LOCA] == 0 or f[G_CMAP] == 0 { return nil }
-    f[G_WIDE] = get2b(b, hhea + 34)
+    f[G_METRICS] = get2b(b, hhea + 34)
     f[G_LONG] = get2b(b, head + 50)
     f[G_UNITS] = mc_most(get2b(b, head + 18), 1)
     f[G_UP] = mc_16(b, hhea + 4)
@@ -82,7 +82,7 @@ fn mc_letter_index(f, c) {
     if g == 0 { return 0 }
     return g + delta & 0xffff
 }
-fn mc_letter_wide(f, g) { if g >= f[G_WIDE] { g = f[G_WIDE] - 1 } return get2b(f[G_FILE], f[G_HMTX] + g * 4) }
+fn mc_letter_wide(f, g) { if g >= f[G_METRICS] { g = f[G_METRICS] - 1 } return get2b(f[G_FILE], f[G_HMTX] + g * 4) }
 # Collects the points of letter g, in units, times m / 65536 and moved by `by` (x | y << 32). deep: letters can be made of letters
 fn mc_outline(f, g, m, by) {
     b = f[G_FILE]

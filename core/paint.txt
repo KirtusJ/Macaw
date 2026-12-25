@@ -386,7 +386,7 @@ fn mc_sel_put(m, k) {
             if how == 2 { mc_turned_round(m, k) host(5, "mc_select", p, q, 2) }
         }
     }
-    if count(mc_piece(m[M_S], k), 0) == n { mc_sel_set(m, 0) mc_done(m) m[M_SAYS] = "nothing is selected any more" return 1 }
+    if count(mc_piece(m[M_S], k), 0) == n { mc_sel_set(m, 0) mc_done(m) mc_say(m, "nothing is selected any more") return 1 }
     mc_sel_set(m, k)
     mc_done(m)
     return 1

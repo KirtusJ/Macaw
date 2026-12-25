@@ -1,39 +1,40 @@
 # The mouse on the picture, and the keys
 # Something happened over the picture. 1 if everything has to be drawn, otherwise only what changed was
 fn ma_hand(s) {
-    g = s[A_G]
+    g = s[W_G]
     e = g[G_EVENT]
     x = g[G_X]
     y = g[G_Y]
     if e == E_WHEEL { ma_wheel(s, g[G_BUTTON] - 128) return 1 }
-    if e == E_DOWN { if mc_width(s[A_M]) == 0 { ma_card(s, "new") return 1 } return ma_down(s, x, y) }
+    if e == E_DOWN { if mc_width(s[W_M]) == 0 { ma_card(s, "new") return 1 } return ma_down(s, x, y) }
     if e == E_MOVE { return ma_drag(s, x, y) }
     if e == E_UP { return ma_up(s, x, y) }
     return 0
 }
 fn ma_wheel(s, k) {
-    g = s[A_G]
-    if g[G_KEYS] & SHIFT { s[A_SY] = s[A_SY] + k * mc_quot(48 * 16777216, s[A_ZOOM]) s[A_ALL] = 1 return 0 }
-    if g[G_KEYS] & ALT { s[A_SX] = s[A_SX] + k * mc_quot(48 * 16777216, s[A_ZOOM]) s[A_ALL] = 1 return 0 }
+    g = s[W_G]
+    if g[G_KEYS] & SHIFT { s[W_SY] = s[W_SY] + k * mc_quot(48 * 16777216, s[W_ZOOM]) s[W_ALL] = 1 return 0 }
+    if g[G_KEYS] & ALT { s[W_SX] = s[W_SX] + k * mc_quot(48 * 16777216, s[W_ZOOM]) s[W_ALL] = 1 return 0 }
     for i in 0 .. mc_least(mc_far(k), 6) { ma_zoom_to(s, ma_zoom_step(s, k < 0), g[G_X], g[G_Y]) }
 }
-fn ma_place(s, i, x, y) { set4(s[A_PATH], i * 8, x & 0xffffffff) set4(s[A_PATH], i * 8 + 4, y & 0xffffffff) }
+fn ma_place(s, i, x, y) { set4(s[W_PATH], i * 8, x & 0xffffffff) set4(s[W_PATH], i * 8 + 4, y & 0xffffffff) }
 fn ma_down(s, x, y) {
-    g = s[A_G]
-    m = s[A_M]
-    t = s[A_TOOL]
+    g = s[W_G]
+    m = s[W_M]
+    t = s[W_TOOL]
     px = ma_px(s, x)
     py = ma_py(s, y)
-    s[A_X0] = px
-    s[A_Y0] = py
-    s[A_BAD] = 0
+    s[W_X0] = px
+    s[W_Y0] = py
+    s[W_BAD] = 0
     g[G_FIELD] = 0
+    if ma_taylor_works(s) and t != U_HAND { ma_say(s, "Taylor is painting. Stop her first, or wait") return 1 }
     k = g[G_BUTTON] & 15
-    if k == 3 or t == U_HAND or s[A_SPACE] { s[A_HAND] = J_PAN return 0 }
+    if k == 3 or t == U_HAND or s[W_SPACE] { s[W_HAND] = J_PAN return 0 }
     # with the right button, and with Alt for the brush, a colour is taken
     if t == U_PICK or k == 2 or t == U_BRUSH and g[G_KEYS] & ALT { ma_pick(s, px, py) return 1 }
     ma_untry(s)
-    if t == U_CLONE and g[G_KEYS] & (CTRL | ALT) { s[A_FROM] = sar(px, 8) & 0xffffffff | sar(py, 8) << 32 ma_say(s, "From here. Now paint somewhere else") return 1 }
+    if t == U_CLONE and g[G_KEYS] & (CTRL | ALT) { s[W_FROM] = sar(px, 8) & 0xffffffff | sar(py, 8) << 32 ma_say(s, "From here. Now paint somewhere else") return 1 }
     if t >= U_BRUSH and t <= U_CLONE { return ma_stroke_begins(s, px, py) }
     if t == U_BUCKET { if m[M_TOOL][T_ALL] == 0 { } ma_do(s, join("bucket ", ma_number(sar(px, 8)), " ", ma_number(sar(py, 8)))) return 1 }
     if t == U_WAND { ma_do(s, join("select like ", ma_number(sar(px, 8)), " ", ma_number(sar(py, 8)), " ", decimal(m[M_TOOL][T_NEAR]), ma_select_how(s))) return 1 }
@@ -44,21 +45,21 @@ fn ma_down(s, x, y) {
     }
     ma_place(s, 0, px, py)
     ma_place(s, 1, px, py)
-    s[A_MANY] = 1
-    s[A_HAND] = J_DRAG
-    if t == U_LASSO { s[A_HAND] = J_LASSO }
-    if t == U_MOVE { s[A_HAND] = J_MOVE }
+    s[W_MANY] = 1
+    s[W_HAND] = J_DRAG
+    if t == U_LASSO { s[W_HAND] = J_LASSO }
+    if t == U_MOVE { s[W_HAND] = J_MOVE }
     return 0
 }
 fn ma_select_how(s) {
-    h = s[A_M][M_TOOL][T_SELECT]
-    if s[A_G][G_KEYS] & SHIFT { h = 1 }
-    if s[A_G][G_KEYS] & ALT { h = 2 }
+    h = s[W_M][M_TOOL][T_SELECT]
+    if s[W_G][G_KEYS] & SHIFT { h = 1 }
+    if s[W_G][G_KEYS] & ALT { h = 2 }
     return join(" ", mc_nth(MC_HOWS, h))
 }
 # The highest text with this place in its box, or -1
 fn ma_text_under(s, x, y) {
-    m = s[A_M]
+    m = s[W_M]
     i = mc_layers(m)
     while i > 0 {
         i -= 1
@@ -68,7 +69,7 @@ fn ma_text_under(s, x, y) {
     return -1
 }
 fn ma_pick(s, x, y) {
-    m = s[A_M]
+    m = s[W_M]
     x = sar(x, 8)
     y = sar(y, 8)
     if x < 0 or y < 0 or x >= mc_width(m) or y >= mc_height(m) { return 0 }
@@ -81,31 +82,31 @@ fn ma_pick(s, x, y) {
 
 # ---- Strokes. The core paints while the hand moves; afterwards the places go into the log as one command
 fn ma_stroke_begins(s, x, y) {
-    m = s[A_M]
-    how = s[A_TOOL] - U_BRUSH
+    m = s[W_M]
+    how = s[W_TOOL] - U_BRUSH
     if how == H_CLONE {
-        if s[A_FROM] == -1 { ma_say(s, "First Ctrl and click: where from") s[A_BAD] = 1 return 1 }
-        m[M_STROKE][P_FROM] = sar(s[A_FROM] << 32, 32) - sar(x, 8) & 0xffffffff | sar(s[A_FROM], 32) - sar(y, 8) << 32
+        if s[W_FROM] == -1 { ma_say(s, "First Ctrl and click: where from") s[W_BAD] = 1 return 1 }
+        m[M_STROKE][P_FROM] = sar(s[W_FROM] << 32, 32) - sar(x, 8) & 0xffffffff | sar(s[W_FROM], 32) - sar(y, 8) << 32
     }
     m[M_WHY] = nil
     # with Shift a line from where the last stroke ended
-    line = s[A_G][G_KEYS] & SHIFT and s[A_MANY] > 0 and s[A_WASX] != -1
-    if line { ok = mc_stroke_begin(m, s[A_WASX], s[A_WASY], how) ma_place(s, 0, s[A_WASX], s[A_WASY]) ma_place(s, 1, x, y) s[A_MANY] = 2 if ok { mc_stroke_line(m, x, y) } }
-    else { ok = mc_stroke_begin(m, x, y, how) ma_place(s, 0, x, y) s[A_MANY] = 1 }
+    line = s[W_G][G_KEYS] & SHIFT and s[W_MANY] > 0 and s[W_WASX] != -1
+    if line { ok = mc_stroke_begin(m, s[W_WASX], s[W_WASY], how) ma_place(s, 0, s[W_WASX], s[W_WASY]) ma_place(s, 1, x, y) s[W_MANY] = 2 if ok { mc_stroke_line(m, x, y) } }
+    else { ok = mc_stroke_begin(m, x, y, how) ma_place(s, 0, x, y) s[W_MANY] = 1 }
     if not ok { ma_told(s, 0) return 1 }
-    s[A_HAND] = J_STROKE
-    s[A_WASX] = x
-    s[A_WASY] = y
+    s[W_HAND] = J_STROKE
+    s[W_WASX] = x
+    s[W_WASY] = y
     ma_changed_shown(s)
     return 0
 }
 # Draws only what the core says has changed
 fn ma_changed_shown(s) {
-    b = mc_show(s[A_M])
-    g = s[A_G]
-    r = ma_ring_box(s, s[A_OLDX], s[A_OLDY])
-    s[A_OLDX] = g[G_X]
-    s[A_OLDY] = g[G_Y]
+    b = mc_show(s[W_M])
+    g = s[W_G]
+    r = ma_ring_box(s, s[W_OLDX], s[W_OLDY])
+    s[W_OLDX] = g[G_X]
+    s[W_OLDY] = g[G_Y]
     r = around(r, ma_ring_box(s, g[G_X], g[G_Y]))
     if b != 0 { r = around(r, ma_box_of(ma_qx(s, mc_x(b) * 256) - 2, ma_qy(s, mc_y(b) * 256) - 2, ma_qx(s, (mc_x(b) + mc_w(b)) * 256) + 2, ma_qy(s, (mc_y(b) + mc_h(b)) * 256) + 2)) }
     ma_part_shown(s, r)
@@ -115,78 +116,78 @@ fn ma_part_shown(s, r) {
     if r == 0 { return 0 }
     ma_draw_view(s, r)
     # the open card lies above
-    if kind(s[A_CARD]) == 3 { if common(r, ma_card_box(s)) != 0 { s[A_ALL] = 1 return 0 } }
-    show_box(s[A_G], r, 0)
+    if kind(s[W_CARD]) == 3 { if common(r, ma_card_box(s)) != 0 { s[W_ALL] = 1 return 0 } }
+    show_box(s[W_G], r, 0)
 }
 fn ma_ring_box(s, x, y) {
-    t = s[A_TOOL]
+    t = s[W_TOOL]
     if x < 0 or t < U_BRUSH or t > U_CLONE { return 0 }
-    r = s[A_M][M_TOOL][T_SIZE] * s[A_ZOOM] / 65536 / 32 + 8
+    r = s[W_M][M_TOOL][T_SIZE] * s[W_ZOOM] / 65536 / 32 + 8
     if r > 4000 { return 0 }
     return ma_box_of(x - r, y - r, x + r, y + r)
 }
 
 # ---- While the button is down
 fn ma_drag(s, x, y) {
-    g = s[A_G]
-    m = s[A_M]
-    h = s[A_HAND]
+    g = s[W_G]
+    m = s[W_M]
+    h = s[W_HAND]
     if h == J_STROKE {
         mc_stroke_to(m, ma_px(s, x), ma_py(s, y))
-        if s[A_MANY] < 8000 { ma_place(s, s[A_MANY], m[M_STROKE][P_X], m[M_STROKE][P_Y]) s[A_MANY] = s[A_MANY] + 1 }
-        s[A_WASX] = m[M_STROKE][P_X]
-        s[A_WASY] = m[M_STROKE][P_Y]
+        if s[W_MANY] < 8000 { ma_place(s, s[W_MANY], m[M_STROKE][P_X], m[M_STROKE][P_Y]) s[W_MANY] = s[W_MANY] + 1 }
+        s[W_WASX] = m[M_STROKE][P_X]
+        s[W_WASY] = m[M_STROKE][P_Y]
         # more is waiting: first follow the hand, then show it
         if ma_more_waits(s) { return 0 }
         ma_changed_shown(s)
         return 0
     }
     if h == J_PAN {
-        s[A_SX] = s[A_SX] - mc_quot((x - s[A_OLDX]) * 16777216, s[A_ZOOM])
-        s[A_SY] = s[A_SY] - mc_quot((y - s[A_OLDY]) * 16777216, s[A_ZOOM])
-        s[A_OLDX] = x
-        s[A_OLDY] = y
+        s[W_SX] = s[W_SX] - mc_quot((x - s[W_OLDX]) * 16777216, s[W_ZOOM])
+        s[W_SY] = s[W_SY] - mc_quot((y - s[W_OLDY]) * 16777216, s[W_ZOOM])
+        s[W_OLDX] = x
+        s[W_OLDY] = y
         ma_part_shown(s, ma_view(s))
         return 0
     }
     if h == J_LASSO {
-        if s[A_MANY] < 8000 { ma_place(s, s[A_MANY], ma_px(s, x), ma_py(s, y)) s[A_MANY] = s[A_MANY] + 1 }
-        i = s[A_MANY] - 2
-        ma_part_shown(s, ma_box_of(mc_least(x, s[A_OLDX]) - 6, mc_least(y, s[A_OLDY]) - 6, mc_most(x, s[A_OLDX]) + 6, mc_most(y, s[A_OLDY]) + 6))
-        s[A_OLDX] = x
-        s[A_OLDY] = y
+        if s[W_MANY] < 8000 { ma_place(s, s[W_MANY], ma_px(s, x), ma_py(s, y)) s[W_MANY] = s[W_MANY] + 1 }
+        i = s[W_MANY] - 2
+        ma_part_shown(s, ma_box_of(mc_least(x, s[W_OLDX]) - 6, mc_least(y, s[W_OLDY]) - 6, mc_most(x, s[W_OLDX]) + 6, mc_most(y, s[W_OLDY]) + 6))
+        s[W_OLDX] = x
+        s[W_OLDY] = y
         return 0
     }
     if h == J_DRAG or h == J_MOVE {
-        s[A_OLDX] = x
-        s[A_OLDY] = y
+        s[W_OLDX] = x
+        s[W_OLDY] = y
         if ma_more_waits(s) { return 0 }
-        s[A_MANY] = 2
+        s[W_MANY] = 2
         ma_place(s, 1, ma_px(s, x), ma_py(s, y))
         ma_drag_tries(s)
         ma_part_shown(s, ma_view(s))
-        return s[A_BAD]
+        return s[W_BAD]
     }
     ma_changed_shown(s)
     return 0
 }
 # Is the next event a move, too? Then this one need not be shown
 fn ma_more_waits(s) {
-    if kind(s[A_NEXT]) == 0 { s[A_NEXT] = ask(SCREEN | EVENT << 8, 0, nil, nil) }
-    if kind(s[A_NEXT]) == 0 { return 0 }
-    return s[A_NEXT] & 255 == E_MOVE
+    if kind(s[W_NEXT]) == 0 { s[W_NEXT] = ask(SCREEN | EVENT << 8, 0, nil, nil) }
+    if kind(s[W_NEXT]) == 0 { return 0 }
+    return s[W_NEXT] & 255 == E_MOVE
 }
 # The command that this drag means so far
 fn ma_drag_command(s) {
-    m = s[A_M]
+    m = s[W_M]
     t = m[M_TOOL]
-    u = s[A_TOOL]
-    p = s[A_PATH]
+    u = s[W_TOOL]
+    p = s[W_PATH]
     x = signed(get4(p, 0), 32) y = signed(get4(p, 4), 32)
     ex = signed(get4(p, 8), 32) ey = signed(get4(p, 12), 32)
     if u == U_MOVE { return join("move ", ma_number(mc_over_(ex - x, 256)), " ", ma_number(mc_over_(ey - y, 256))) }
     if u == U_LINE {
-        if s[A_G][G_KEYS] & SHIFT { if mc_far(ex - x) > 2 * mc_far(ey - y) { ey = y } else if mc_far(ey - y) > 2 * mc_far(ex - x) { ex = x } else { ey = y + ma_sign(ey - y) * mc_far(ex - x) } }
+        if s[W_G][G_KEYS] & SHIFT { if mc_far(ex - x) > 2 * mc_far(ey - y) { ey = y } else if mc_far(ey - y) > 2 * mc_far(ex - x) { ex = x } else { ey = y + ma_sign(ey - y) * mc_far(ex - x) } }
         return join(join("line ", ma_part(x), " ", ma_part(y)), join(" ", ma_part(ex), " ", ma_part(ey)), join(" ", ma_hex(t[T_COLOUR]), " wide ", ma_sixteenth(t[T_PEN])))
     }
     if u == U_RAMP {
@@ -201,52 +202,52 @@ fn ma_sign(v) { if v < 0 { return -1 } return 1 }
 fn ma_sixteenth(v) { return ma_part(v * 16) }
 # Boxes: whole points, and with Shift as high as wide
 fn ma_drag_box(s, a, b) {
-    u = s[A_TOOL]
-    p = s[A_PATH]
+    u = s[W_TOOL]
+    p = s[W_PATH]
     x = signed(get4(p, 0), 32) y = signed(get4(p, 4), 32)
     w = signed(get4(p, 8), 32) - x h = signed(get4(p, 12), 32) - y
-    if u == U_SHAPE and s[A_G][G_KEYS] & SHIFT { k = mc_most(mc_far(w), mc_far(h)) w = ma_sign(w) * k h = ma_sign(h) * k }
-    if s[A_SHAPE] == 2 and u == U_SHAPE { return join(join("shape ", ma_part(x), " ", ma_part(y)), join(" ", ma_part(mc_most(mc_root(w * w + h * h), 256)), " 5 45"), ma_shape_tail(s)) }
+    if u == U_SHAPE and s[W_G][G_KEYS] & SHIFT { k = mc_most(mc_far(w), mc_far(h)) w = ma_sign(w) * k h = ma_sign(h) * k }
+    if s[W_SHAPE] == 2 and u == U_SHAPE { return join(join("shape ", ma_part(x), " ", ma_part(y)), join(" ", ma_part(mc_most(mc_root(w * w + h * h), 256)), " 5 45"), ma_shape_tail(s)) }
     ex = sar(x + w + 128, 8) ey = sar(y + h + 128, 8)
     x = sar(x + 128, 8) y = sar(y + 128, 8)
     n = join(ma_number(mc_least(x, ex)), " ", ma_number(mc_least(y, ey)), " ")
     n = join(n, decimal(mc_most(mc_far(ex - x), 1)), " ", decimal(mc_most(mc_far(ey - y), 1)))
     if u == U_BOX { return join("select box ", n, ma_select_how(s)) }
-    if s[A_SHAPE] == 1 { return join("oval ", n, ma_shape_tail(s)) }
+    if s[W_SHAPE] == 1 { return join("oval ", n, ma_shape_tail(s)) }
     return join("box ", n, ma_shape_tail(s))
 }
 fn ma_shape_tail(s) {
-    t = s[A_M][M_TOOL]
+    t = s[W_M][M_TOOL]
     if t[T_FILL] == 1 { return join(" 0 ", ma_hex(t[T_COLOUR])) }
     e = join(" edge ", ma_hex(t[T_EDGE]), " ", ma_sixteenth(t[T_PEN]))
     if t[T_FILL] == 2 { return join(e, " only") }
     return join(" ", ma_hex(t[T_COLOUR]), e)
 }
 fn ma_drag_tries(s) {
-    if s[A_TOOL] == U_CROP { s[A_MANY] = 4 return 0 }
+    if s[W_TOOL] == U_CROP { s[W_MANY] = 4 return 0 }
     ma_try(s, ma_drag_command(s))
 }
 
 # ---- The button goes up
 fn ma_up(s, x, y) {
-    h = s[A_HAND]
-    m = s[A_M]
-    s[A_HAND] = J_NOTHING
+    h = s[W_HAND]
+    m = s[W_M]
+    s[W_HAND] = J_NOTHING
     if h == J_STROKE { mc_stroke_end(m) ma_stroke_logged(s) return 1 }
     if h == J_LASSO { ma_lasso_done(s) return 1 }
     if h == J_DRAG or h == J_MOVE {
-        far = mc_far(ma_px(s, x) - s[A_X0]) + mc_far(ma_py(s, y) - s[A_Y0])
-        if far * s[A_ZOOM] / 65536 < 512 {
+        far = mc_far(ma_px(s, x) - s[W_X0]) + mc_far(ma_py(s, y) - s[W_Y0])
+        if far * s[W_ZOOM] / 65536 < 512 {
             # only a click
             ma_untry(s)
-            s[A_MANY] = 0
-            if s[A_TOOL] == U_BOX { ma_do(s, "select none") }
-            if s[A_TOOL] == U_MOVE { ma_pick_layer(s, s[A_X0], s[A_Y0]) }
+            s[W_MANY] = 0
+            if s[W_TOOL] == U_BOX { ma_do(s, "select none") }
+            if s[W_TOOL] == U_MOVE { ma_pick_layer(s, s[W_X0], s[W_Y0]) }
             return 1
         }
-        s[A_MANY] = 2
+        s[W_MANY] = 2
         ma_place(s, 1, ma_px(s, x), ma_py(s, y))
-        if s[A_TOOL] == U_CROP { s[A_MANY] = 4 return 1 }
+        if s[W_TOOL] == U_CROP { s[W_MANY] = 4 return 1 }
         t = ma_drag_command(s)
         ma_do(s, t)
         return 1
@@ -255,7 +256,7 @@ fn ma_up(s, x, y) {
 }
 # A click with the hand that moves: the highest layer that has something there
 fn ma_pick_layer(s, x, y) {
-    m = s[A_M]
+    m = s[W_M]
     x = sar(x, 8)
     y = sar(y, 8)
     i = mc_layers(m)
@@ -267,8 +268,8 @@ fn ma_pick_layer(s, x, y) {
     }
 }
 fn ma_lasso_done(s) {
-    n = s[A_MANY]
-    s[A_MANY] = 0
+    n = s[W_MANY]
+    s[W_MANY] = 0
     if n < 3 { ma_do(s, "select none") return 0 }
     ma_do(s, join("select path \"M", ma_places(s, n), "Z\"", ma_select_how(s)))
 }
@@ -276,7 +277,7 @@ fn ma_places(s, n) {
     o = bytes(n * 24 + 8)
     k = 0
     for i in 0 .. n {
-        t = join(" ", ma_part(signed(get4(s[A_PATH], i * 8), 32)), " ", ma_part(signed(get4(s[A_PATH], i * 8 + 4), 32)))
+        t = join(" ", ma_part(signed(get4(s[W_PATH], i * 8), 32)), " ", ma_part(signed(get4(s[W_PATH], i * 8 + 4), 32)))
         paste(o, k, t)
         k += len(t)
     }
@@ -284,30 +285,30 @@ fn ma_places(s, n) {
 }
 # The brush first, so that the text paints the same
 fn ma_stroke_logged(s) {
-    t = s[A_M][M_TOOL]
-    n = s[A_MANY]
+    t = s[W_M][M_TOOL]
+    n = s[W_MANY]
     ma_log(s, join(join("brush ", ma_sixteenth(t[T_SIZE]), " ", decimal(t[T_HARD])), join(" ", decimal(mc_over_(t[T_STRONG] * 100, 255)), " ", decimal(t[T_FLOW]))))
     w = "erase"
-    if s[A_TOOL] == U_BRUSH { w = join("stroke ", ma_hex(t[T_COLOUR])) }
-    if s[A_TOOL] == U_CLONE { w = join("clone ", ma_number(sar(s[A_FROM] << 32, 32)), " ", ma_number(sar(s[A_FROM], 32))) }
+    if s[W_TOOL] == U_BRUSH { w = join("stroke ", ma_hex(t[T_COLOUR])) }
+    if s[W_TOOL] == U_CLONE { w = join("clone ", ma_number(sar(s[W_FROM] << 32, 32)), " ", ma_number(sar(s[W_FROM], 32))) }
     ma_log(s, join(w, ma_places(s, n)))
 }
 
 # ---- Keys that are not in the menus
 fn ma_key(s) {
-    g = s[A_G]
+    g = s[W_G]
     k = g[G_KEY]
     v = g[G_CHAR]
-    s[A_ALL] = 1
-    if k == K_ESC { if s[A_TOOL] == U_CROP and s[A_MANY] == 4 { s[A_MANY] = 0 } else { ma_untry(s) } return 0 }
-    if k == K_ENTER and s[A_TOOL] == U_CROP { ma_crop(s) return 0 }
+    s[W_ALL] = 1
+    if k == K_ESC { if s[W_TOOL] == U_CROP and s[W_MANY] == 4 { s[W_MANY] = 0 } else { ma_untry(s) } return 0 }
+    if k == K_ENTER and s[W_TOOL] == U_CROP { ma_crop(s) return 0 }
     d = ma_key_does(ma_key_name(g))
     if len(d) > 0 { ma_act(s, d) return 0 }
     if g[G_KEYS] & (CTRL | ALT) { return 0 }
-    t = s[A_M][M_TOOL]
+    t = s[W_M][M_TOOL]
     far = 1
     if g[G_KEYS] & SHIFT { far = 10 }
-    if mc_width(s[A_M]) > 0 {
+    if mc_width(s[W_M]) > 0 {
         if k == K_LEFT { ma_do(s, join("move -", decimal(far), " 0")) }
         if k == K_RIGHT { ma_do(s, join("move ", decimal(far), " 0")) }
         if k == K_UP { ma_do(s, join("move 0 -", decimal(far))) }
@@ -316,7 +317,7 @@ fn ma_key(s) {
     if v == '[' { t[T_SIZE] = mc_most(t[T_SIZE] * 10 / 12, 16) ma_say(s, join("Brush ", decimal(t[T_SIZE] / 16))) }
     if v == ']' { t[T_SIZE] = mc_least(t[T_SIZE] * 12 / 10 + 16, 16000) ma_say(s, join("Brush ", decimal(t[T_SIZE] / 16))) }
     if v >= '0' and v <= '9' { n = (v - 48) * 10 if n == 0 { n = 100 } t[T_STRONG] = mc_over_(n * 255, 100) ma_say(s, join("Opacity ", decimal(n))) }
-    if v == ' ' { s[A_SPACE] = not s[A_SPACE] if s[A_SPACE] { ma_say(s, "The hand holds the picture. Space lets go") } else { ma_say(s, "") } }
+    if v == ' ' { s[W_SPACE] = not s[W_SPACE] if s[W_SPACE] { ma_say(s, "The hand holds the picture. Space lets go") } else { ma_say(s, "") } }
     if v == '+' or v == '=' { ma_act(s, "!zoomin") }
     if v == '-' { ma_act(s, "!zoomout") }
     v = v | 32
@@ -325,10 +326,10 @@ fn ma_key(s) {
     if g[G_CHAR] > 64 { i = find(MA_TOOLKEYS, v, 0) if i < U_COUNT { ma_tool(s, i) } }
 }
 fn ma_crop(s) {
-    if s[A_MANY] != 4 { return 0 }
-    p = s[A_PATH]
+    if s[W_MANY] != 4 { return 0 }
+    p = s[W_PATH]
     x = signed(get4(p, 0), 32) y = signed(get4(p, 4), 32) u = signed(get4(p, 8), 32) w = signed(get4(p, 12), 32)
-    s[A_MANY] = 0
+    s[W_MANY] = 0
     a = sar(mc_least(x, u) + 128, 8) b = sar(mc_least(y, w) + 128, 8)
     if ma_do(s, join(join("crop ", ma_number(a), " ", ma_number(b)), join(" ", decimal(mc_far(u - x) / 256 + 1), " ", decimal(mc_far(w - y) / 256 + 1)))) { ma_fit(s) }
 }

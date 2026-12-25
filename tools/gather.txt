@@ -139,6 +139,6 @@ fn written(b) {
     h = "0123456789abcdef"
     for i in 0 .. len(b) {
         c = b[i]
-        if c == 10 { put("\\n") } else if c == 0 { put("\\0") } else if c == '"' or c == 92 { put("\\", c) } else if c < 32 { put("\\x", h[c >> 4], h[c & 15]) } else { put(c) }
+        if c == 10 { put("\\n") } else if c == 0 { put("\\0") } else if c == '"' or c == 92 { put("\\", c) } else if c < 32 or c > 126 { put("\\x", h[c >> 4], h[c & 15]) } else { put(c) }
     }
 }

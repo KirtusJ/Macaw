@@ -8,20 +8,20 @@ fn ma_part_of(l, i) { a = 0 while i > 0 { a = find(l, '|', a) + 1 i -= 1 } if a 
 const LINEHIGH = 25
 # Where menu i begins in the bar, and how wide its name is << 16
 fn ma_menu_at(s, i) {
-    c = s[A_G][G_C]
+    c = s[W_G][G_C]
     x = 44
     for j in 0 .. i { x += width(c, mc_nth(MA_MENUNAMES, j)) + 20 }
     return x | width(c, mc_nth(MA_MENUNAMES, i)) + 20 << 16
 }
 fn ma_menu_box(s) {
-    i = s[A_MENU] - 1
-    if i == 99 { g = s[A_G] return box(g[G_WIDE] - RIGHT - 60, TOP + 60, 170, 17 * 24 + 12) }
+    i = s[W_MENU] - 1
+    if i == 99 { g = s[W_G] return box(g[G_WIDE] - RIGHT - 60, TOP + 60, 170, 17 * 24 + 12) }
     return box(ma_menu_at(s, i) & 0xffff, TOP, 280, ma_menu_high(i))
 }
 fn ma_menu_high(i) { t = ma_menu(i) h = 12 for j in 0 .. count(t, 10) { h += LINEHIGH if ma_line(t, j) == "-" { h -= LINEHIGH - 9 } } return h }
 # The bar at the top
 fn ma_top(s) {
-    g = s[A_G]
+    g = s[W_G]
     c = g[G_C]
     fill(c, box(0, 0, g[G_WIDE], TOP), Z_BACK)
     # four feathers
@@ -31,62 +31,62 @@ fn ma_top(s) {
         a = ma_menu_at(s, i)
         b = box(a & 0xffff, 4, a >> 16, TOP - 8)
         h = hot(g, b)
-        if s[A_MENU] == i + 1 or h { pill(c, b, Z_RAISED, 5) }
+        if s[W_MENU] == i + 1 or h { pill(c, b, Z_RAISED, 5) }
         centred(c, b, mc_nth(MA_MENUNAMES, i), Z_INK)
-        if pressed(g, b) { s[A_MENU] = i + 1 s[A_ALL] = 1 }
+        if pressed(g, b) { s[W_MENU] = i + 1 s[W_ALL] = 1 }
         # with one open, the others open when the pointer gets there
-        if h and s[A_MENU] > 0 and s[A_MENU] < 100 and s[A_MENU] != i + 1 { s[A_MENU] = i + 1 s[A_ALL] = 1 }
+        if h and s[W_MENU] > 0 and s[W_MENU] < 100 and s[W_MENU] != i + 1 { s[W_MENU] = i + 1 s[W_ALL] = 1 }
     }
     t = ma_title(s)
     left(c, box(g[G_WIDE] - 16 - width(c, t), 0, 10, TOP), t, Z_FAINT)
 }
 fn ma_title(s) {
-    if mc_width(s[A_M]) == 0 { return "" }
+    if mc_width(s[W_M]) == 0 { return "" }
     t = "Without a name"
-    if kind(s[A_NAME]) == 2 { t = ma_last_name(s[A_NAME]) }
+    if kind(s[W_NAME]) == 2 { t = ma_last_name(s[W_NAME]) }
     if ma_changed(s) { t = join(t, " •") }
     return t
 }
 fn ma_last_name(n) { a = 0 for i in 0 .. len(n) { if n[i] == '/' { a = i + 1 } } return n[a : len(n)] }
-fn ma_changed(s) { return s[A_M][M_AT] != s[A_CLEAN] }
+fn ma_changed(s) { return s[W_M][M_AT] != s[W_CLEAN] }
 # An open menu gets the event first. 1 if nobody else shall have it
 fn ma_menu_takes(s) {
-    g = s[A_G]
+    g = s[W_G]
     e = g[G_EVENT]
-    if e == E_KEY { if g[G_KEY] == K_ESC { s[A_MENU] = 0 } return g[G_KEY] == K_ESC }
+    if e == E_KEY { if g[G_KEY] == K_ESC { s[W_MENU] = 0 } return g[G_KEY] == K_ESC }
     if e != E_DOWN and e != E_UP { return 0 }
     b = ma_menu_box(s)
     if within(b, g[G_X], g[G_Y]) {
-        if e == E_UP { i = ma_menu_hit(s) if i >= 0 { k = s[A_MENU] s[A_MENU] = 0 s[A_ALL] = 1 if k == 100 { ma_do(s, join("way ", mc_nth(MC_WAYS, i))) } else { ma_act(s, ma_part_of(ma_line(ma_menu(k - 1), i), 2)) } } }
+        if e == E_UP { i = ma_menu_hit(s) if i >= 0 { k = s[W_MENU] s[W_MENU] = 0 s[W_ALL] = 1 if k == 100 { ma_do(s, join("way ", mc_nth(MC_WAYS, i))) } else { ma_act(s, ma_part_of(ma_line(ma_menu(k - 1), i), 2)) } } }
         return 1
     }
     # on the bar itself the bar decides
     if g[G_Y] < TOP and e == E_UP { return 1 }
-    if e == E_DOWN { s[A_MENU] = 0 s[A_ALL] = 1 return 1 }
+    if e == E_DOWN { s[W_MENU] = 0 s[W_ALL] = 1 return 1 }
     return 0
 }
 fn ma_menu_hit(s) {
-    g = s[A_G]
+    g = s[W_G]
     b = ma_menu_box(s)
-    if s[A_MENU] == 100 { return mc_within((g[G_Y] - by(b) - 6) / 24, 0, 16) }
-    t = ma_menu(s[A_MENU] - 1)
+    if s[W_MENU] == 100 { return mc_within((g[G_Y] - by(b) - 6) / 24, 0, 16) }
+    t = ma_menu(s[W_MENU] - 1)
     y = by(b) + 6
     for i in 0 .. count(t, 10) { h = LINEHIGH if ma_line(t, i) == "-" { h = 9 } if g[G_Y] >= y and g[G_Y] < y + h { if h == 9 { return -1 } return i } y += h }
     return -1
 }
 fn ma_menu_shown(s) {
-    g = s[A_G]
+    g = s[W_G]
     c = g[G_C]
     b = ma_menu_box(s)
     veil(c, moved(b, 3, 4), 0, 90)
     pill(c, box(bx(b) - 1, by(b) - 1, bw(b) + 2, bh(b) + 2), Z_LINE, 8)
     pill(c, b, 0x252933, 7)
     y = by(b) + 6
-    if s[A_MENU] == 100 {
+    if s[W_MENU] == 100 {
         for i in 0 .. 17 { ma_menu_line(s, box(bx(b) + 5, y, bw(b) - 10, 24), mc_nth(MC_WAYS, i), "") y += 24 }
         return 0
     }
-    t = ma_menu(s[A_MENU] - 1)
+    t = ma_menu(s[W_MENU] - 1)
     for i in 0 .. count(t, 10) {
         l = ma_line(t, i)
         if l == "-" { fill(c, box(bx(b) + 12, y + 4, bw(b) - 24, 1), Z_LINE) y += 9 continue }
@@ -95,7 +95,7 @@ fn ma_menu_shown(s) {
     }
 }
 fn ma_menu_line(s, b, t, k) {
-    g = s[A_G]
+    g = s[W_G]
     c = g[G_C]
     if hot(g, b) { pill(c, b, Z_SCARLET, 5) }
     left(c, box(bx(b) + 10, by(b), 10, bh(b)), t, Z_INK)

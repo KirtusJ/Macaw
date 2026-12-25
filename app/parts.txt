@@ -2,7 +2,7 @@
 fn ma_lit(g, b, on) {
     c = g[G_C]
     h = hot(g, b)
-    if on { pill(c, b, Z_SCARLET, 6) } else if h { pill(c, b, Z_RAISED, 6) }
+    if on { pill(c, b, 0x3a4050, 6) pill(c, box(bx(b) - 5, by(b) + 5, 3, bh(b) - 10), Z_SCARLET, 1) } else if h { pill(c, b, Z_RAISED, 6) }
     return h
 }
 fn ma_button(g, b, t, on) {
@@ -42,14 +42,17 @@ fn ma_check(g, b, t, on) {
     left(c, box(bx(b) + 22, by(b), bw(b) - 22, bh(b)), t, Z_INK)
     return clicked(g, b)
 }
-# A bar with a name and a number. Pull it, or turn the wheel on it. range: the smallest | the largest << 32. Returns the number as it is now
-fn ma_bar(s, b, t, v, range) {
-    g = s[A_G]
+# For ma_bar: the number now, and the smallest | the largest << 32, in one number
+fn ma_range(v, r) { return r & 0xffff | (sar(r, 32) & 0xffff) << 16 | v << 32 }
+# A bar with a name and a number. Pull it, or turn the wheel on it. w: see ma_range. Returns the number as it is now
+fn ma_bar(s, b, t, w) {
+    g = s[W_G]
     c = g[G_C]
-    lo = signed(range, 32)
-    hi = sar(range, 32)
-    if pressed(g, b) { s[A_HAND] = J_BAR s[A_PRESS] = b }
-    if s[A_HAND] == J_BAR and s[A_PRESS] == b and g[G_EVENT] != 0 { v = ma_bar_at(g[G_X] - bx(b), bw(b), lo, hi) }
+    lo = signed(w & 0xffff, 16)
+    hi = signed(w >> 16 & 0xffff, 16)
+    v = sar(w, 32)
+    if pressed(g, b) { s[W_HAND] = J_BAR s[W_PRESS] = b }
+    if s[W_HAND] == J_BAR and s[W_PRESS] == b and g[G_EVENT] != 0 { v = ma_bar_at(g[G_X] - bx(b), bw(b), lo, hi) }
     v -= wheel(g, b)
     v = mc_within(v, lo, hi)
     h = hot(g, b)
@@ -107,9 +110,9 @@ fn ma_icons(m) {
     mc_do(m, "draw fill")
     return o
 }
-fn ma_icon(s, i, x, y) { seen(s[A_G][G_C], s[A_ICONS][i * 2304 : i * 2304 + 2304], 24, box(x, y, 24, 24)) }
+fn ma_icon(s, i, x, y) { seen(s[W_G][G_C], s[W_ICONS][i * 2304 : i * 2304 + 2304], 24, box(x, y, 24, 24)) }
 fn ma_icon_button(s, b, i, on) {
-    g = s[A_G]
+    g = s[W_G]
     ma_lit(g, b, on)
     ma_icon(s, i, bx(b) + (bw(b) - 24) / 2, by(b) + (bh(b) - 24) / 2)
     return clicked(g, b)

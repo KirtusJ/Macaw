@@ -122,6 +122,14 @@ fn mc_place_of(m, i) { return mc_box(mc_l(m, i, L_X), mc_l(m, i, L_Y), mc_l(m, i
 fn mc_dirty(m, b) { m[M_DIRTY] = mc_around(m[M_DIRTY], mc_common(b, mc_all(m))) }
 
 # ---- A new picture
+# There is none any more
+fn mc_none(m) {
+    mc_empty(m[M_D])
+    m[M_FIRST] = 0 m[M_AT] = 0 m[M_LAST] = 0 m[M_TOUCHED] = 0 m[M_WHOSE] = 0
+    mc_give(m[M_S], m[M_SEEN])
+    m[M_SEEN] = 0
+    mc_sweep(m)
+}
 fn mc_new(m, w, h, colour) {
     if w < 1 or h < 1 or w > SIDE or h > SIDE { return mc_no(m, "a side has to be between 1 and 16384 points") }
     d = m[M_D]

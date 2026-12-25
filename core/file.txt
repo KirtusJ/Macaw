@@ -36,6 +36,7 @@ fn mc_keeps_layers(name) { return mc_ends(name, ".ora") }
 # ---- Opening. b: the bytes, name: for the lowest layer
 fn mc_open_file(m, b, name) {
     if len(b) > 4 { if get4(b, 0) == 0x04034b50 { return mc_from_ora(m, b) } }
+    if mc_ends(name, ".macaw") or mc_ends(name, ".shapes") { mc_none(m) return mc_do_lines(m, b) }
     size = mc_read_size(b)
     # room first: what is made while a file is read cannot be given back as long as it lies behind something that stays
     if size != 0 { mc_reserve(m[M_S], (size & 0xffffffff) * (size >> 32) * 4) }

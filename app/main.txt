@@ -1,77 +1,84 @@
 # Macaw, a program for Tailorbird OS: a window around the core. name: a picture to open, or nil
-use os, gui, draw, desk, words, screen, picture
-fn main(name, fonts) {
-    g = ui("Macaw", 1240, 780, 0)
-    s = ma_begin(g, fonts)
+use os, gui, draw, desk, words, screen, sprite, stall
+fn main(name) {
+    size = ask(SCREEN | WIDTH << 8, nil, nil, nil)
+    # the bar of the desk and the title of the window need 68 points
+    g = ui("Macaw", mc_least((size & 0xffff) - 40, 1500), mc_least((size >> 16) - 70, 960), 0)
+    s = ma_begin(g)
     if kind(name) == 2 { ma_open(s, name) }
-    while s[A_GO] { ma_turn(s) }
+    while s[W_GO] { ma_turn(s) }
 }
-fn ma_begin(g, fonts) {
+fn ma_begin(g) {
     m = mc_begin_all(640 << 20, 160 << 20)
     m[M_TOOL] = mc_tools() m[M_STROKE] = mc_strokes() m[M_PATH] = mc_paths()
-    s = list(A_COUNT)
-    for i in 0 .. A_COUNT { s[i] = 0 }
-    s[A_M] = m
-    s[A_G] = g
-    s[A_ICONS] = ma_icons(m)
+    s = list(W_COUNT)
+    for i in 0 .. W_COUNT { s[i] = 0 }
+    s[W_M] = m
+    s[W_G] = g
+    s[W_ICONS] = ma_icons(m)
     # the pictures of the icons go, and so does what undo knows of them
-    m = ma_core(s, fonts)
-    s[A_TOOL] = U_BRUSH
-    s[A_ZOOM] = 65536
-    s[A_OLDX] = -1
-    s[A_NAME] = nil
-    s[A_CARD] = nil
-    s[A_NEXT] = nil
-    s[A_CLIP] = nil
-    s[A_FROM] = -1
-    s[A_WASX] = -1
-    s[A_SEA] = bytes(228 * 120 * 4)
-    s[A_SEAHUE] = -1
-    s[A_PATH] = bytes(65536)
-    s[A_HEX] = line_of("", 9)
-    s[A_LOG] = bytes(262144)
-    s[A_LAST] = nil
-    s[A_GO] = 1
-    s[A_ALL] = 1
+    m = ma_core(s)
+    s[W_TOOL] = U_BRUSH
+    s[W_ZOOM] = 65536
+    s[W_OLDX] = -1
+    s[W_ROOM] = bytes(1024)
+    s[W_SAYS] = ""
+    s[W_NAME] = nil
+    s[W_CARD] = nil
+    s[W_NEXT] = nil
+    s[W_CLIP] = nil
+    s[W_FROM] = -1
+    s[W_WASX] = -1
+    s[W_SEA] = bytes(228 * 120 * 4)
+    s[W_SEAHUE] = -1
+    s[W_PATH] = bytes(65536)
+    s[W_HEX] = line_of("", 9)
+    s[W_LOG] = bytes(262144)
+    s[W_LAST] = nil
+    s[W_GO] = 1
+    s[W_ALL] = 1
     ma_colour_seen(s)
-    ma_say(s, "Ctrl N makes a picture, Ctrl O opens one")
     return s
 }
-fn ma_core(s, fonts) {
-    m = s[A_M]
-    m[M_FONTS] = mc_fonts(fonts)
-    s[A_CLEAN] = m[M_AT]
+# The fonts are those of the system
+fn ma_core(s) {
+    m = s[W_M]
+    l = list(4)
+    for i in 0 .. 4 { l[i] = mc_font(host(5, 12, mc_nth("sans\0bold\0mono\0serif\0", i), 0)) }
+    m[M_FONTS] = l
+    mc_none(m)
     return m
 }
 # One event, or as many as belong together
 fn ma_turn(s) {
-    g = s[A_G]
-    if s[A_ALL] { g[G_EVENT] = 0 ma_paint(s) return 0 }
-    e = s[A_NEXT]
-    s[A_NEXT] = nil
-    if kind(e) == 0 { e = ask(SCREEN | EVENT << 8, now() + 20 * SECOND, nil, nil) }
-    if kind(e) == 0 { ma_copy_made(s) return 0 }
+    g = s[W_G]
+    if s[W_ALL] { g[G_EVENT] = 0 ma_paint(s) return 0 }
+    e = s[W_NEXT]
+    s[W_NEXT] = nil
+    works = ma_taylor_works(s)
+    if kind(e) == 0 { until = now() + 20 * SECOND if works { until = 0 } e = ask(SCREEN | EVENT << 8, until, nil, nil) }
+    if kind(e) == 0 { if works { ma_taylor_goes(s) s[W_ALL] = 1 } else { ma_copy_made(s) } return 0 }
     r = take(g, e)
     if r == 0 { ma_act(s, "!close") return 0 }
     k = g[G_EVENT]
     if k == E_SIZE { ma_paint(s) ma_fit(s) return 0 }
-    if k == E_LEAVE { b = ma_ring_box(s, s[A_OLDX], s[A_OLDY]) s[A_OLDX] = -1 ma_part_shown(s, b) if r < 0 { return 0 } }
-    if k == E_KEY and s[A_MENU] == 0 and kind(s[A_CARD]) == 0 and g[G_FIELD] == 0 { ma_key(s) return 0 }
-    if ma_for_picture(s, k) { if ma_hand(s) { s[A_ALL] = 1 } if k == E_UP { g[G_ACTIVE] = 0 } if r < 0 or not s[A_ALL] { return 0 } g[G_EVENT] = 0 }
-    if s[A_OLDX] >= 0 and k == E_MOVE and s[A_HAND] == J_NOTHING { b = ma_ring_box(s, s[A_OLDX], s[A_OLDY]) s[A_OLDX] = -1 ma_part_shown(s, b) }
+    if k == E_LEAVE { b = ma_ring_box(s, s[W_OLDX], s[W_OLDY]) s[W_OLDX] = -1 ma_part_shown(s, b) if r < 0 { return 0 } }
+    if k == E_KEY and s[W_MENU] == 0 and kind(s[W_CARD]) == 0 and g[G_FIELD] == 0 { ma_key(s) return 0 }
+    if ma_for_picture(s, k) { if ma_hand(s) { s[W_ALL] = 1 } if k == E_UP { g[G_ACTIVE] = 0 } if r < 0 or not s[W_ALL] { return 0 } g[G_EVENT] = 0 }
+    if s[W_OLDX] >= 0 and k == E_MOVE and s[W_HAND] == J_NOTHING { b = ma_ring_box(s, s[W_OLDX], s[W_OLDY]) s[W_OLDX] = -1 ma_part_shown(s, b) }
     if r > 0 { ma_paint(s) }
 }
 # Does this event belong to the picture, or to a panel?
 fn ma_for_picture(s, k) {
     if k < E_MOVE or k > E_WHEEL { return 0 }
-    h = s[A_HAND]
+    h = s[W_HAND]
     if h == J_BAR { return 0 }
     if h != J_NOTHING { return 1 }
-    g = s[A_G]
-    if s[A_MENU] > 0 { return 0 }
+    g = s[W_G]
+    if s[W_MENU] > 0 { return 0 }
     if g[G_ACTIVE] != 0 and k != E_DOWN { return 0 }
-    if kind(s[A_CARD]) == 3 { if s[A_CARD][C_KIND] == 4 or within(ma_card_box(s), g[G_X], g[G_Y]) { return 0 } }
-    return within(ma_view(s), g[G_X], g[G_Y])
+    if kind(s[W_CARD]) == 3 { if s[W_CARD][C_KIND] == 4 or within(ma_card_box(s), g[G_X], g[G_Y]) { return 0 } }
+    return mc_width(s[W_M]) > 0 and within(ma_view(s), g[G_X], g[G_Y])
 }
 
 # ---- What the menus say
@@ -82,9 +89,9 @@ fn ma_act(s, t) {
     if k == '?' { ma_card(s, w) return 0 }
     if k == '=' { ma_new(s, w) return 0 }
     if k != '!' { ma_do(s, ma_with_colours(s, t)) if ma_changes_size(t) { ma_fit(s) } return 0 }
-    s[A_ALL] = 1
-    if w == "undo" { ma_untry(s) if not mc_undo(s[A_M]) { ma_say(s, "There is nothing to undo") } ma_log(s, "undo") return 0 }
-    if w == "redo" { if not mc_redo(s[A_M]) { ma_say(s, "There is nothing to do again") } ma_log(s, "redo") return 0 }
+    s[W_ALL] = 1
+    if w == "undo" { ma_untry(s) if not mc_undo(s[W_M]) { ma_say(s, "There is nothing to undo") } ma_log(s, "undo") return 0 }
+    if w == "redo" { if not mc_redo(s[W_M]) { ma_say(s, "There is nothing to do again") } ma_log(s, "redo") return 0 }
     if ma_act_file(s, w) { return 0 }
     v = ma_view(s)
     x = bx(v) + bw(v) / 2
@@ -93,7 +100,7 @@ fn ma_act(s, t) {
     if w == "zoomout" { ma_zoom_to(s, ma_zoom_step(s, 0), x, y) }
     if w == "full" { ma_zoom_to(s, 65536, x, y) ma_middle(s) }
     if w == "fit" { ma_fit(s) }
-    if w == "again" { if kind(s[A_LAST]) == 2 { ma_do(s, s[A_LAST]) } else { ma_say(s, "No filter was used yet") } }
+    if w == "again" { if kind(s[W_LAST]) == 2 { ma_do(s, s[W_LAST]) } else { ma_say(s, "No filter was used yet") } }
     if w == "taylor" { ma_taylor_begins(s) }
 }
 fn ma_changes_size(t) { r = mc_line(t) w = mc_word(r) if w == "crop" { return 1 } l = len(t) return l > 4 and t[l - 4 : l] == " all" }
