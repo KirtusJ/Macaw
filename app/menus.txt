@@ -48,7 +48,7 @@ fn ma_title(s) {
     return t
 }
 fn ma_last_name(n) { a = 0 for i in 0 .. len(n) { if n[i] == '/' { a = i + 1 } } return n[a : len(n)] }
-fn ma_changed(s) { return s[W_M][M_AT] != s[W_CLEAN] }
+fn ma_changed(s) { return mc_changed(s[W_M]) }
 # An open menu gets the event first. 1 if nobody else shall have it
 fn ma_menu_takes(s) {
     g = s[W_G]

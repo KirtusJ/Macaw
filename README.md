@@ -16,7 +16,7 @@ This picture is [55 lines of text](brand/hero.macaw), and [the bird](brand/rodri
 
 ## Two ways to use it
 
-**With windows** it is a program of [Tailorbird OS](https://github.com/KirtusJ/Tailorbird-OS), and comes with it. With Ctrl T you ask Taylor for something, she answers with commands, and you watch each being carried out. One click takes back all she did. She is told what the picture is made of, in words. She never gets the picture itself or the name of a file.
+**With windows** it is a program of [Tailorbird OS](https://github.com/KirtusJ/Tailorbird-OS), and comes with it. With Ctrl T you ask Taylor for something, she answers with commands, and you watch each being carried out. One click takes back what she did, as far as the memory for undo reaches. She is told what the picture is made of, in words. She never gets the picture itself. The names of layers belong to those words, and a picture placed as a layer has the name of its file.
 
 **As a command** on Linux:
 
@@ -57,26 +57,28 @@ Points are calculated with whole numbers and rounded once. A layer grows when so
 
 ## How far it was tried
 
-The judges are in Python and share no code with what they judge. All of this is a check of our own work, on 25 December 2026, unless another day stands there.
+The judges are in Python and share no code with what they judge, except the one for random work: it compares pictures of Macaw with each other, so it notices when undo goes wrong, but not when something is painted in the wrong place. All of this is a check of our own work, on 25 December 2026, unless another day stands there.
 
 | | |
 |---|---|
 | Blending against the formulas of the W3C, all 65,536 pairs of each separable way, both opaque | none wrong |
 | Brushes, filters, sizes and turning against a second calculation | none wrong |
+| Strokes, the eraser and the stamp: are they where the words say? 21 lines | none wrong |
 | Random work, taken back to the beginning and done again, twice | 20 rounds, none went wrong |
 | Files of others, and 4,125 damaged or greedy ones | none stopped it, the longest took 2 s |
 | Planted mistakes in the kernels, 22 of them | all noticed (24 December, before the last change of how pictures are made smaller) |
 | Somebody with a mouse and keys, in the emulator | 41 looks at the screen. Two were wrong while the machine did other work, and both right when run alone: the test looks too early then |
 | The brand painted again from its texts | the same bytes |
 
-[What is claimed, and what would count against it](acr/02_Claims.md), was written before the code. An outside review of the design is [issue 1](https://github.com/KirtusJ/Macaw/issues/1). It found one mistake in soft light, which is repaired.
+[What is claimed, and what would count against it](acr/02_Claims.md), was written before the code. An outside review stands in [issue 1](https://github.com/KirtusJ/Macaw/issues/1), five points on the design and the first code, and in [issue 2](https://github.com/KirtusJ/Macaw/issues/2), on the commands, the window and undo.
 
 ## What is missing or wrong
 
-- **The command does not save safely.** It writes over the file. If it is stopped in between, the file is damaged. The window in Tailorbird OS keeps the old file until the new one is whole.
-- What was cut off or erased can still be in an `.ora` file. Think of it before you pass one on, and give away a PNG instead.
+- **The command saves with a second file beside the first.** It writes `NAME.part` whole, then the file itself. If it is stopped in between, one of the two is whole. A power cut is not covered. The window in Tailorbird OS keeps the old file until the new one is whole.
+- What was cut off or moved out of the frame can still be in an `.ora` file. `trim` takes it away. Think of it before you pass one on, and give away a PNG instead.
+- A new picture that is too large for the memory, or a damaged `.ora`, is refused only after the open picture is gone. A command that is refused takes away what could be done again. Very large numbers stop the program.
 - Colour profiles, 16 bits for each colour, CMYK, pressure of a pen, brushes and files of Photoshop, animation and plug-ins are not there.
-- It was never run for a whole day. 100,000 operations in a row are claimed as a goal and were not tried.
+- It was never run for a whole day. 100,000 operations in a row went through in an outside test, on a picture of 300 x 300 points, and the memory stayed level.
 
 ## Make it
 

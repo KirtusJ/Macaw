@@ -20,7 +20,7 @@ fn ma_paint(s) {
     if s[W_MENU] > 0 { ma_menu_shown(s) }
     g[G_EVENT] = e
     show(g)
-    if e == E_UP { s[W_HAND] = J_NOTHING }
+    if e == E_UP { s[W_HAND] = J_NOTHING if kind(s[W_TRYING]) == 2 { if s[W_TRIED] { ma_keep(s, s[W_TRYING]) } s[W_TRYING] = nil } }
 }
 # Rodrick, 200 x 200 points. Macaw painted him: brand/emblem.macaw
 fn ma_rodrick(s, x, y) { p = s[W_BIRD] if kind(p) == 2 { seen(s[W_G][G_C], p, 200, box(x, y, 200, 200)) } }
@@ -273,7 +273,7 @@ fn ma_layers_panel(s, x, y) {
     # how the one that is worked on meets the others
     v = mc_over_(mc_l(m, i, L_STRONG) * 100, 255)
     n = ma_bar(s, box(x, y, 112, 24), "Opacity", ma_range(v, 100 << 32))
-    if n != v { if s[W_HAND] == J_BAR { ma_try(s, join("opacity ", decimal(n))) } else { ma_do(s, join("opacity ", decimal(n))) } }
+    if n != v { if s[W_HAND] == J_BAR { s[W_TRYING] = join("opacity ", decimal(n)) ma_try(s, s[W_TRYING]) } else { ma_do(s, join("opacity ", decimal(n))) } }
     if ma_button(g, box(x + 118, y, 110, 24), mc_nth(MC_WAYS, mc_l(m, i, L_WAY)), 0) { s[W_MENU] = 100 s[W_ALL] = 1 }
     y += 30
     high = g[G_HIGH] - BOTTOM - y - 38
@@ -319,11 +319,7 @@ fn ma_layer_row(s, b, i) {
     if not mc_has(m, i, F_SEEN) { k = Z_FAINT }
     left(c, box(x, by(b), 10, bh(b)), fitting(c, mc_name(m, i), r - x - 4), k)
     if clicked(g, e) {
-        o = mc_now(m)
-        set8(m[M_D], D_NOW, i)
-        if mc_has(m, i, F_SEEN) { ma_do(s, "layer hide") } else { ma_do(s, "layer show") }
-        set8(m[M_D], D_NOW, o)
-        s[W_ALL] = 1
+        ma_do(s, join(mc_nth("layer show \0layer hide \0", mc_has(m, i, F_SEEN)), decimal(i + 1)))
     } else if clicked(g, b) {
         if i != mc_now(m) { ma_do(s, join("layer pick ", decimal(i + 1))) } else if mc_l(m, i, L_KIND) == K_TEXT { ma_text_card(s, 0, 0) }
     }
@@ -367,7 +363,7 @@ fn ma_history_row(s, b, i) {
 fn ma_go_to(s, i) {
     m = s[W_M]
     ma_untry(s)
-    while m[M_AT] > i { if not mc_undo(m) { break } ma_log(s, "undo") }
+    while m[M_AT] > i { if not mc_undo(m) { ma_say(s, "There was no more room for going back further") s[W_BAD] = 1 break } ma_undone(s) }
     while m[M_AT] < i { if not mc_redo(m) { break } ma_log(s, "redo") }
     s[W_ALL] = 1
 }

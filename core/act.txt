@@ -36,7 +36,10 @@ fn mc_poured(m, x, y) {
 fn mc_do_stroke(m, r, how) {
     t = m[M_TOOL]
     old = t[T_COLOUR]
-    c = mc_next_colour(r, -1)
+    # 300 is a place here and no colour. Only a brush has one
+    c = -1
+    at = r[1]
+    if how == H_INK { if mc_is_number(mc_word(r)) { r[1] = at } else { r[1] = at c = mc_next_colour(r, -1) } }
     if c >= 0 { t[T_COLOUR] = c | 0xff000000 }
     ok = mc_stroked(m, r, how)
     t[T_COLOUR] = old
@@ -54,7 +57,7 @@ fn mc_stroked(m, r, how) {
         x = mc_num(r, 256, 0)
         y = mc_num(r, 256, 0)
         if r[1] == at { m[M_STROKE][P_ON] = 0 mc_cancel(m) return mc_no(m, "only numbers belong into a stroke") }
-        mc_stroke_line(m, x, y)
+        if not mc_stroke_line(m, x, y) { return 0 }
     }
     mc_stroke_end(m)
     return 1
@@ -373,6 +376,8 @@ fn mc_do_text(m, r, k) {
         mc_l_set(m, i, L_P, 32 * 16) mc_l_set(m, i, L_P + 8, x) mc_l_set(m, i, L_P + 16, y)
         mc_l_set(m, i, L_P + 40, 120) mc_l_set(m, i, L_P + 48, m[M_TOOL][T_COLOUR]) mc_l_set(m, i, L_P + 56, m[M_TOOL][T_FACE])
         mc_text_name(m, i, s)
+        # a layer above that is held to the one below has another one below it now
+        mc_dirty(m, mc_all(m))
     }
     # words "" keeps the words and changes only how they look
     if len(s) > 0 { mc_text_set(m, i, s) if k == V_WORDS { mc_text_name(m, i, s) } }
@@ -761,7 +766,12 @@ fn mc_do_lines(m, b) {
         e = mc_least(find(b, 10, at), len(b))
         l = b[at : e]
         if len(l) > 0 { if l[len(l) - 1] == 13 { l = l[0 : len(l) - 1] } }
-        if mc_guest(m, l) { good += 1 } else {
+        # the picture began in this text, so going back stays inside it
+        k = -1
+        if len(l) > 0 { k = mc_verb(mc_word(mc_line(l))) }
+        ok = 0
+        if k == V_UNDO or k == V_REDO { ok = mc_do(m, l) } else { ok = mc_guest(m, l) }
+        if ok { good += 1 } else {
             if bad == 0 { t = join(l[0 : mc_least(len(l), 60)], ": ", m[M_WHY]) n = mc_least(len(t), 200) paste(first_, 0, t[0 : n]) }
             bad += 1
         }

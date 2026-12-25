@@ -15,6 +15,7 @@ A raster editor: a core that does everything by lines of text, kernels in Canary
 | `tests/files.py` | nothing wrong. 4,125 damaged or greedy files, none stops it, the longest took 2.14 s |
 | `tests/files_faults.py` | 20 of 20 noticed |
 | `tests/undo.py` | nothing wrong in 250 rounds after the last repairs, and in 20 on 25 December |
+| `tests/places.py` | nothing wrong in 21 lines. 8 of them were wrong before the repair of issue 2, point 1 |
 | `tests/window.py` | 12 tests, 41 looks, on the image of Tailorbird OS 0.9.0. Two were wrong (an oval, going back after a filter) while other tests ran on the same machine, and right when run alone. `settled` should wait for the picture to change first |
 
 ## Known to be wrong or open

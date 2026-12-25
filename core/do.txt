@@ -230,10 +230,12 @@ fn mc_do_layer(m, r) {
     if k == 17 { return mc_merge(m) }
     if k == 18 { return mc_flat(m) }
     if k == 22 { return mc_layer_copy(m, 1) }
+    # show and hide can say which one
+    if k == 9 or k == 10 { w = mc_rest(r) if mc_is_number(w) { i = number(w) - 1 if i < 0 or i >= mc_layers(m) { return mc_no(m, "there is no layer with this number") } } }
     if k == 7 {
         w = mc_rest(r)
-        for j in 0 .. mc_layers(m) { if mc_name(m, j) == w { set8(m[M_D], D_NOW, j) return 1 } }
         if mc_is_number(w) { j = number(w) - 1 if j >= 0 and j < mc_layers(m) { set8(m[M_D], D_NOW, j) return 1 } }
+        for j in 0 .. mc_layers(m) { if mc_name(m, j) == w { set8(m[M_D], D_NOW, j) return 1 } }
         return mc_no(m, "there is no layer with this name or number. The lowest is number 1")
     }
     if k < 0 { return mc_need(m, "one of: new copy cut delete up down top bottom pick name show hide hold free lock unlock firm loose merge flatten mask unmask points") }

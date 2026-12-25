@@ -103,8 +103,8 @@ fn ma_act(s, t) {
     if k == '=' { ma_new(s, w) return 0 }
     if k != '!' { ma_do(s, ma_with_colours(s, t)) if ma_changes_size(t) { ma_fit(s) } return 0 }
     s[W_ALL] = 1
-    if w == "undo" { ma_untry(s) if not mc_undo(s[W_M]) { ma_say(s, "There is nothing to undo") } ma_log(s, "undo") return 0 }
-    if w == "redo" { if not mc_redo(s[W_M]) { ma_say(s, "There is nothing to do again") } ma_log(s, "redo") return 0 }
+    if w == "undo" { ma_untry(s) if mc_undo(s[W_M]) { ma_undone(s) } else { ma_say(s, "There is nothing to undo") } return 0 }
+    if w == "redo" { if mc_redo(s[W_M]) { ma_log(s, "redo") } else { ma_say(s, "There is nothing to do again") } return 0 }
     if ma_act_file(s, w) { return 0 }
     v = ma_view(s)
     x = bx(v) + bw(v) / 2

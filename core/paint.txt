@@ -124,7 +124,7 @@ fn mc_stroke_begin(m, x, y, how) {
     s[P_X] = x s[P_Y] = y s[P_HX] = x s[P_HY] = y
     s[P_LEFT] = 0
     s[P_ON] = 1
-    mc_stroke_shown(m, mc_touch(m, x, y))
+    if not mc_stroke_shown(m, mc_touch(m, x, y)) { return 0 }
     s[P_LEFT] = mc_apart(m)
     return 1
 }
@@ -187,10 +187,11 @@ fn mc_touch(m, x, y) {
 }
 # Box b of the layer is what it was before the stroke, with all of the stroke on it
 fn mc_stroke_shown(m, b) {
-    if b == 0 { return 0 }
+    if b == 0 { return 1 }
     s = m[M_STROKE]
     i = mc_now(m)
-    if not mc_keep(m, i, b) { return 0 }
+    # what undo cannot hold is not painted: the stroke is taken back
+    if not mc_keep(m, i, b) { s[P_ON] = 0 mc_cancel(m) return 0 }
     w = mc_l(m, i, L_W)
     d = mc_points(m, i)
     o = mc_piece(m[M_S], s[P_BASE])

@@ -265,11 +265,14 @@ fn mc_part_at(m, a, n) { r = len(m[M_RING]) if a % r + n > r { a = (a / r + 1) *
 fn mc_part_new(m, piece, box, n) {
     t = m[M_STEPS]
     k = (m[M_AT] & STEPS - 1) * 64
-    a = mc_part_at(m, get8(t, k + 8), n + 32)
+    o = get8(t, k + 8)
+    a = mc_part_at(m, o, n + 32)
     e = a + n + 32
     while m[M_FIRST] < m[M_AT] { if e - get8(t, (m[M_FIRST] & STEPS - 1) * 64) <= len(m[M_RING]) { break } m[M_FIRST] = m[M_FIRST] + 1 }
     if e - get8(t, k) > len(m[M_RING]) { return -1 }
     r = m[M_RING]
+    # nothing begins at o: a step that was taken back can have left a head there, with the same place in it
+    if a != o and len(r) - o % len(r) >= 32 { set8(r, o % len(r) + 8, 0) }
     i = a % len(r)
     set8(r, i, piece)
     set8(r, i + 8, e - a)
@@ -286,9 +289,21 @@ fn mc_keep(m, i, b) {
     b = mc_common(mc_shifted(b, 0 - mc_l(m, i, L_X), 0 - mc_l(m, i, L_Y)), mc_box(0, 0, w, mc_l(m, i, L_H)))
     if b == 0 { return 1 }
     if m[M_WHOSE] != p { m[M_WHOSE] = p mc_empty(m[M_SAVED]) }
+    # what cannot fit is refused before the oldest steps make room for it
+    n = 0
     for y in mc_y(b) / TILE .. (mc_y(b) + mc_h(b) - 1) / TILE + 1 {
         for x in mc_x(b) / TILE .. (mc_x(b) + mc_w(b) - 1) / TILE + 1 {
-            if m[M_SAVED][y * 256 + x] == 0 { m[M_SAVED][y * 256 + x] = 1 if not mc_keep_tile(m, i, mc_box(x * TILE, y * TILE, mc_least(TILE, w - x * TILE), mc_least(TILE, mc_l(m, i, L_H) - y * TILE))) { return 0 } }
+            if m[M_SAVED][y * 256 + x] == 0 { n += mc_least(TILE, w - x * TILE) * mc_least(TILE, mc_l(m, i, L_H) - y * TILE) * 4 + 40 }
+        }
+    }
+    k = (m[M_AT] & STEPS - 1) * 64
+    if get8(m[M_STEPS], k + 8) + n - get8(m[M_STEPS], k) > len(m[M_RING]) { return mc_no(m, "this change is larger than what undo can hold") }
+    for y in mc_y(b) / TILE .. (mc_y(b) + mc_h(b) - 1) / TILE + 1 {
+        for x in mc_x(b) / TILE .. (mc_x(b) + mc_w(b) - 1) / TILE + 1 {
+            if m[M_SAVED][y * 256 + x] == 0 {
+                if not mc_keep_tile(m, i, mc_box(x * TILE, y * TILE, mc_least(TILE, w - x * TILE), mc_least(TILE, mc_l(m, i, L_H) - y * TILE))) { return 0 }
+                m[M_SAVED][y * 256 + x] = 1
+            }
         }
     }
     return 1
@@ -377,6 +392,8 @@ fn mc_resized(m) {
     mc_give(m[M_S], m[M_SEEN])
     m[M_SEEN] = 0
     m[M_SEEN] = mc_room(m, mc_width(m) * mc_height(m) * 4)
+    # rather nothing that could be done again than nothing that can be seen
+    if m[M_SEEN] == 0 and m[M_LAST] > m[M_AT] { m[M_LAST] = m[M_AT] m[M_SEEN] = mc_room(m, mc_width(m) * mc_height(m) * 4) }
     m[M_DIRTY] = mc_all(m)
     return m[M_SEEN] != 0
 }

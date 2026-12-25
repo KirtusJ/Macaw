@@ -1,6 +1,6 @@
 # Cards: a small window beside the picture with bars, fields and buttons. What it will do is seen in the picture while the bars move.
 # A line: its name | title | command | bars, each: name, smallest, largest, where it begins. @c is the colour, @g the other one
-data MA_CARDS = "blur|Blur|blur|Radius,0,100,4;\nsharpen|Sharpen|sharpen|Radius,1,50,2;Strength,10,500,100;\ngrain|Grain|grain|Strength,1,100,12;\nenamel|Enamel|enamel|Width,1,60,12;Strength,10,300,100;\nsquares|Squares|squares|Size,2,200,12;\nlight|Light and contrast|light|Light,-100,100,10;Contrast,-100,100,10;\nhue|Hue|hue|Hue,-180,180,30;Colour,-100,100,0;Light,-100,100,0;\nlevels|Levels|levels|Black at,0,254,10;White at,1,255,245;\nwarm|Warmth|warm|Warm,-100,100,20;Green,-100,100,0;\nsteps|Steps|steps|Steps,2,32,5;\nborder|Black and white|border|Border,0,255,128;\nturn|Turn|turn|Degrees,-180,180,15;\nstretch|Stretch|stretch|Across %,1,400,120;Down %,1,400,120;\nshadow|Shadow|shadow|Across,-100,100,6;Down,-100,100,8;Softness,0,60,6;| #000000a0\noutline|Outline|outline|Width,1,60,5;| @c\ngrow|Larger selection|select grow|Points,1,100,4;\nshrink|Smaller selection|select shrink|Points,1,100,4;\nsoft|Softer selection|select soft|Points,1,100,8;\nsize|Size of the picture|size|Width,1,8192,0;Height,1,8192,0;\nframe|Frame|frame|Width,1,8192,0;Height,1,8192,0;\nnew|A new picture|new|Width,1,8192,1280;Height,1,8192,800;\n"
+data MA_CARDS = "blur|Blur|blur|Radius,0,100,4;\nsharpen|Sharpen|sharpen|Radius,1,50,2;Strength,10,500,100;\ngrain|Grain|grain|Strength,1,100,12;\nenamel|Enamel|enamel|Width,1,60,12;Strength,10,300,100;\nsquares|Squares|squares|Size,2,200,12;\nlight|Light and contrast|light|Light,-100,100,10;Contrast,-100,100,10;\nhue|Hue|hue|Hue,-180,180,30;Colour,-100,100,0;Light,-100,100,0;\nlevels|Levels|levels|Black at,0,254,10;White at,1,255,245;\nwarm|Warmth|warm|Warm,-100,100,20;Green,-100,100,0;\nsteps|Steps|steps|Steps,2,32,5;\nborder|Black and white|border|Border,0,255,128;\nturn|Turn|turn|Degrees,-180,180,15;\nstretch|Stretch|stretch|Across %,1,400,120;Down %,1,400,120;\nshadow|Shadow|shadow|Across,-100,100,6;Down,-100,100,8;Softness,0,60,6;| #000000a0\noutline|Outline|outline|Width,1,60,5;| @c\ngrow|Larger selection|select grow|Points,1,100,4;\nshrink|Smaller selection|select shrink|Points,1,100,4;\nsoft|Softer selection|select soft|Points,1,100,8;\nsize|Size of the picture|size|Width,1,16384,0;Height,1,16384,0;\nframe|Frame|frame|Width,1,16384,0;Height,1,16384,0;\nnew|A new picture|new|Width,1,8192,1280;Height,1,8192,800;\n"
 const C_KIND = 0        # 0 bars, 1 a new picture, 2 words, 3 one line to be typed, 4 a question, 5 something to read, 6 Taylor
 const C_TITLE_ = 1
 const C_DOES = 2        # the command
@@ -130,7 +130,7 @@ fn ma_card_bar(s, l, i, b) {
     if n == v { return 0 }
     set8(l[C_VALUES], i * 8, n)
     # width and height stay together when a picture gets another size
-    if l[C_DOES] == "size" { o = 8 - i * 8 a = mc_width(s[W_M]) e = mc_height(s[W_M]) if i == 1 { a = e e = mc_width(s[W_M]) } set8(l[C_VALUES], o, mc_within(mc_over_(n * e, a), 1, 8192)) }
+    if l[C_DOES] == "size" { o = 8 - i * 8 a = mc_width(s[W_M]) e = mc_height(s[W_M]) if i == 1 { a = e e = mc_width(s[W_M]) } set8(l[C_VALUES], o, mc_within(mc_over_(n * e, a), 1, 16384)) }
     s[W_ALL] = 1
     ma_card_tries(s, l)
 }
@@ -139,14 +139,14 @@ fn ma_card_does(s, l) {
         t = line_text(l[C_LINE])
         ma_card_gone(s)
         if len(l[C_DOES]) > 0 { ma_do(s, join(l[C_DOES], t)) return 0 }
+        if mc_verb(mc_word(mc_line(t))) == V_NEW { ma_new_asked(s, t) return 0 }
         if len(t) > 0 { ma_do(s, t) }
         return 0
     }
     if l[C_KIND] == 1 {
         t = ma_card_command(s, l)
         ma_card_gone(s)
-        if ma_changed(s) and mc_width(s[W_M]) > 0 { ma_sure(s, join("=", t)) return 0 }
-        ma_new(s, t)
+        ma_new_asked(s, t)
         return 0
     }
     t = ma_card_command(s, l)
@@ -154,7 +154,8 @@ fn ma_card_does(s, l) {
     if l[C_KIND] == 0 { s[W_LAST] = t }
     ma_card_gone(s)
 }
-fn ma_new(s, t) { ma_begun(s, nil) if ma_do(s, t) { s[W_NAME] = nil s[W_CLEAN] = s[W_M][M_AT] ma_fit(s) } }
+fn ma_new_asked(s, t) { if ma_changed(s) and mc_width(s[W_M]) > 0 { ma_sure(s, join("=", t)) } else { ma_new(s, t) } }
+fn ma_new(s, t) { ma_untry(s) m = s[W_M] ok = mc_do(m, t) ma_told(s, ok) if ok { ma_begun(s, nil) ma_log_tools(s) ma_log(s, t) s[W_NAME] = nil m[M_CLEAN] = m[M_AT] ma_fit(s) } }
 data MA_SIZES = "1280 800\0" "1920 1080\0" "1080 1080\0" "512 512\0" "64 64\0" "2480 3508\0"
 data MA_SIZENAMES = "Desk\0Screen\0Square\0Icon\0Tiny\0A4\0"
 fn ma_new_fields(s, l, x, y) {
@@ -171,7 +172,7 @@ fn ma_card_asks(s, l, b) {
     left(g[G_C], box(bx(b) + 16, by(b) + 42, 10, 30), "There are changes that are in no file.", Z_INK)
     y = by(b) + bh(b) - 42
     r = bx(b) + bw(b) - 16
-    if ma_button(g, box(r - 388, y, 130, 28), "Throw away", 0) { ma_card_gone(s) s[W_CLEAN] = s[W_M][M_AT] ma_act(s, l[C_THEN]) return 0 }
+    if ma_button(g, box(r - 388, y, 130, 28), "Throw away", 0) { ma_card_gone(s) s[W_M][M_CLEAN] = s[W_M][M_AT] ma_act(s, l[C_THEN]) return 0 }
     if ma_button(g, box(r - 190, y, 90, 28), "Cancel", 0) or key(g, K_ESC) { ma_card_gone(s) return 0 }
     if ma_button(g, box(r - 92, y, 92, 28), "Save", 1) or key(g, K_ENTER) { ma_card_gone(s) if ma_save(s, 0) { ma_act(s, l[C_THEN]) } }
 }
@@ -243,7 +244,7 @@ fn ma_quoted(t) {
     o = ""
     a = 0
     i = 0
-    while i < len(t) { if t[i] == 92 { i += 2 continue } if t[i] == '"' { o = join(o, t[a : i], "\\") a = i } i += 1 }
+    while i < len(t) { if t[i] == 92 { if i + 1 < len(t) { if t[i + 1] == 'n' or t[i + 1] == 92 or t[i + 1] == '"' { i += 2 continue } } o = join(o, t[a : i], "\\") a = i } if t[i] == '"' { o = join(o, t[a : i], "\\") a = i } i += 1 }
     return join(o, t[a : len(t)])
 }
 fn ma_text_fields(s, l, x, y) {

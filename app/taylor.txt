@@ -185,7 +185,7 @@ fn ma_taylor_works(s) { t = s[W_TALK] if kind(t) != 3 { return 0 } return t[Y_JO
 # All that she did goes away
 fn ma_taylor_back(s) {
     t = s[W_TALK]
-    if t[Y_FROM] < 0 { mc_none(s[W_M]) s[W_CLEAN] = 0 } else { ma_go_to(s, t[Y_FROM]) }
+    if t[Y_FROM] < 0 { mc_none(s[W_M]) } else { ma_go_to(s, t[Y_FROM]) }
     t[Y_STATE] = 0
     t[Y_TALKEDLONG] = 0
     s[W_ALL] = 1

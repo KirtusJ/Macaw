@@ -84,13 +84,15 @@ fn ma_pick(s, x, y) {
 fn ma_stroke_begins(s, x, y) {
     m = s[W_M]
     how = s[W_TOOL] - U_BRUSH
-    if how == H_CLONE {
-        if s[W_FROM] == -1 { ma_say(s, "First Ctrl and click: where from") s[W_BAD] = 1 return 1 }
-        m[M_STROKE][P_FROM] = sar(s[W_FROM] << 32, 32) - sar(x, 8) & 0xffffffff | sar(s[W_FROM], 32) - sar(y, 8) << 32
-    }
-    m[M_WHY] = nil
     # with Shift a line from where the last stroke ended
     line = s[W_G][G_KEYS] & SHIFT and s[W_MANY] > 0 and s[W_WASX] != -1
+    if how == H_CLONE {
+        if s[W_FROM] == -1 { ma_say(s, "First Ctrl and click: where from") s[W_BAD] = 1 return 1 }
+        a = x b = y
+        if line { a = s[W_WASX] b = s[W_WASY] }
+        m[M_STROKE][P_FROM] = sar(s[W_FROM] << 32, 32) - sar(a, 8) & 0xffffffff | sar(s[W_FROM], 32) - sar(b, 8) << 32
+    }
+    m[M_WHY] = nil
     if line { ok = mc_stroke_begin(m, s[W_WASX], s[W_WASY], how) ma_place(s, 0, s[W_WASX], s[W_WASY]) ma_place(s, 1, x, y) s[W_MANY] = 2 if ok { mc_stroke_line(m, x, y) } }
     else { ok = mc_stroke_begin(m, x, y, how) ma_place(s, 0, x, y) s[W_MANY] = 1 }
     if not ok { ma_told(s, 0) return 1 }
@@ -334,5 +336,5 @@ fn ma_crop(s) {
     x = signed(get4(p, 0), 32) y = signed(get4(p, 4), 32) u = signed(get4(p, 8), 32) w = signed(get4(p, 12), 32)
     s[W_MANY] = 0
     a = sar(mc_least(x, u) + 128, 8) b = sar(mc_least(y, w) + 128, 8)
-    if ma_do(s, join(join("crop ", ma_number(a), " ", ma_number(b)), join(" ", decimal(mc_far(u - x) / 256 + 1), " ", decimal(mc_far(w - y) / 256 + 1)))) { ma_fit(s) }
+    if ma_do(s, join(join("crop ", ma_number(a), " ", ma_number(b)), join(" ", decimal(mc_most(sar(mc_most(x, u) + 128, 8) - a, 1)), " ", decimal(mc_most(sar(mc_most(y, w) + 128, 8) - b, 1))))) { ma_fit(s) }
 }
