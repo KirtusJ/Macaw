@@ -13,5 +13,7 @@ crop
 frame 990 990
 size 512 512
 save brand/mascot.png
+size 200 200
+save brand/window.png
 size 64 64
 save brand/icon.png

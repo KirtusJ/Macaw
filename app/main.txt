@@ -24,6 +24,7 @@ fn ma_begin(g) {
     s[W_OLDX] = -1
     s[W_ROOM] = bytes(1024)
     s[W_SAYS] = ""
+    s[W_BIRD] = ma_bird()
     s[W_NAME] = nil
     s[W_CARD] = nil
     s[W_NEXT] = nil
@@ -42,6 +43,14 @@ fn ma_begin(g) {
     ma_begun(s, nil)
     ma_colour_seen(s)
     return s
+}
+fn ma_bird() {
+    b = host(5, 12, "macaw/rodrick.png", 0)
+    if kind(b) != 2 { return nil }
+    r = mc_read(b)
+    if kind(r) != 3 { return nil }
+    if r[0] != 200 or r[1] != 200 { return nil }
+    return r[2]
 }
 # The fonts are those of the system
 fn ma_core(s) {

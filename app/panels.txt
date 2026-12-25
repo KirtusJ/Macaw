@@ -22,14 +22,16 @@ fn ma_paint(s) {
     show(g)
     if e == E_UP { s[W_HAND] = J_NOTHING }
 }
+# Rodrick, 200 x 200 points. Macaw painted him: brand/emblem.macaw
+fn ma_rodrick(s, x, y) { p = s[W_BIRD] if kind(p) == 2 { seen(s[W_G][G_C], p, 200, box(x, y, 200, 200)) } }
 # Before there is a picture
 fn ma_welcome(s) {
     g = s[W_G]
     c = g[G_C]
     v = ma_view(s)
     x = bx(v) + bw(v) / 2
-    y = by(v) + bh(v) / 2 - 60
-    for i in 0 .. 4 { pill(c, box(x - 46 + i * 24, y - 100 + i % 2 * 10, 18, 76 - i % 2 * 20), get4(MA_FEATHERS, i * 4), 9) }
+    y = by(v) + bh(v) / 2
+    ma_rodrick(s, x - 100, y - 214)
     face(g, BOLD | 28 << 8)
     centred(c, box(x - 200, y, 400, 40), "Macaw", Z_INK)
     face(g, SANS | 14 << 8)

@@ -9,3 +9,5 @@ mkdir -p "$2/macaw/kernels"
 "$1" run tools/gather.txt "=${L#,}" --read . --steps 100000000000 --output "$2/macaw/macaw.txt"
 rm -f "$2"/macaw/kernels/*.txt
 cp kernels/[0-9]_*.txt "$2/macaw/kernels/"
+cp brand/window.png "$2/macaw/rodrick.png"
+cp brand/macaw.icon "$2/assets/icons/macaw.icon"
