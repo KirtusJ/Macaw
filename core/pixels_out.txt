@@ -1,0 +1,318 @@
+# Pictures as files: PNG, JPEG and BMP. Knows nothing about files or windows: points in, bytes out.
+#   p: the points, 0xAARRGGBB, 4 bytes each, w in a row, h rows. If they are a part of other bytes, they have to begin at a multiple of 4
+#   mc_png(p, w, h, how)      how: bit 0: with opacity (without it, what is clear becomes white). From bit 8 on: how many points are on a metre, 0 if nobody knows
+#   mc_jpeg(p, w, h, q)       q: how good, 1 to 100. Points with opacity stand on white
+#   mc_bmp(p, w, h)           with opacity only if some point is not solid
+#   mc_solid_all(p)           whether each point is solid
+# What is clear loses its colour in every one of them: nobody finds in a file what was erased
+use packing
+
+fn mc_solid_all(p) { return host(5, "mc_solid", p) }
+
+# ---- PNG
+const _RAW = 0          # rows with their filters, and the last 32768 bytes before them
+const _FILL = 1
+const _NOW = 2          # this row and the last one. 16 zeros stand before each, and zeros behind it
+const _LAST = 3
+const _TRY = 4          # the row with the filter that is tried, and the best one so far
+const _BEST = 5
+const _PACK = 6
+const _ADLER = 7
+const _WAITS = 8        # the first byte that is not packed yet
+const _SUMMED = 9
+const _WHITE = 10       # a row on white, or nil if all is solid
+
+# A part of the file, whose n bytes are at at + 8 already. what: its name | n << 32. Returns where the next one begins
+fn _part(t, o, at, what) {
+    n = what >> 32
+    set4b(o, at, n)
+    set4b(o, at + 4, what & 0xffffffff)
+    set4b(o, at + 8 + n, mc_crc_of(t, o[at + 4 : at + 8 + n], 0))
+    return at + 12 + n
+}
+data _HEAD = 89 50 4e 47 0d 0a 1a 0a
+# White and the three colours of sRGB, for those who do not know its name
+data _COLOURS = 00 00 7a 26 00 00 80 84 00 00 fa 00 00 00 80 e8 00 00 75 30 00 00 ea 60 00 00 3a 98 00 00 17 70
+fn mc_png(p, w, h, how) {
+    n = 3 + (how & 1)
+    s = list(11)
+    if n == 3 { if not mc_solid_all(p) { s[_WHITE] = bytes(w * 4) } }
+    _png_rows(s, p, w | h << 32, n)
+    front = 106 + 10
+    if how >> 8 { front += 21 }
+    o = mc_pack_end(s[_PACK], front, 20)
+    t = mc_crc_new()
+    paste(o, 0, _HEAD)
+    set4b(o, 16, w)
+    set4b(o, 20, h)
+    o[24] = 8
+    o[25] = 2 + (n == 4) * 4
+    at = _part(t, o, 8, 0x49484452 | 13 << 32)
+    at = _part(t, o, at, 0x73524742 | 1 << 32)
+    set4b(o, at + 8, 45455)
+    at = _part(t, o, at, 0x67414d41 | 4 << 32)
+    paste(o, at + 8, _COLOURS)
+    at = _part(t, o, at, 0x6348524d | 32 << 32)
+    if how >> 8 {
+        set4b(o, at + 8, how >> 8)
+        set4b(o, at + 12, how >> 8)
+        o[at + 16] = 1
+        at = _part(t, o, at, 0x70485973 | 9 << 32)
+    }
+    o[at + 8] = 0x78
+    o[at + 9] = 0x9c
+    set4b(o, len(o) - 20, s[_ADLER])
+    at = _part(t, o, at, 0x49444154 | len(o) - 24 - at << 32)
+    _part(t, o, at, 0x49454e44)
+    return o
+}
+# Filters all rows and packs them. size: width | height << 32, n: bytes for each point
+fn _png_rows(s, p, size, n) {
+    w = size & 0xffffffff
+    # a row may take up to 4 bytes more while it is made
+    wide = (w * n + 19) / 16 * 16
+    s[_RAW] = bytes(MC_WINDOW + 262144 + w * n * 2)
+    s[_FILL] = 0
+    s[_WAITS] = 0
+    s[_SUMMED] = 0
+    s[_ADLER] = 1
+    s[_NOW] = bytes(16 + wide)
+    s[_LAST] = bytes(16 + wide)
+    s[_TRY] = bytes(1 + wide)
+    s[_BEST] = bytes(1 + wide)
+    s[_PACK] = mc_packer()
+    for y in 0 .. size >> 32 {
+        o = s[_NOW]
+        r = p[y * w * 4 : (y + 1) * w * 4]
+        if kind(s[_WHITE]) != 0 { host(5, "mc_on_white", s[_WHITE], r) r = s[_WHITE] }
+        if n == 4 { host(5, "mc_to_rgba", o[16 : 16 + wide], r) } else { host(5, "mc_to_rgb", o[16 : 16 + wide], r) }
+        _filtered(s, n)
+        if s[_FILL] + w * n + 1 > len(s[_RAW]) { _some_out(s, 0) }
+        paste(s[_RAW], s[_FILL], s[_BEST][0 : w * n + 1])
+        s[_FILL] = s[_FILL] + w * n + 1
+        s[_NOW] = s[_LAST]
+        s[_LAST] = o
+    }
+    _some_out(s, 1)
+}
+# The filter whose differences are smallest together: that is mostly the one that packs best
+fn _filtered(s, n) {
+    r = s[_NOW]
+    u = s[_LAST]
+    least = 1 << 60
+    for i in 0 .. 5 {
+        d = s[_TRY]
+        d[0] = n
+        if i == 0 { v = host(5, "mc_less_none", d, r) }
+        else if i == 1 { v = host(5, "mc_less_left", d, r) }
+        else if i == 2 { v = host(5, "mc_less_up", d, r, u) }
+        else if i == 3 { v = host(5, "mc_less_half", d, r, u) }
+        else { v = host(5, "mc_less_guess", d, r, u) }
+        if v < least { least = v d[0] = i s[_TRY] = s[_BEST] s[_BEST] = d }
+    }
+}
+# Packs what is there, and makes room for more
+fn _some_out(s, last) {
+    o = s[_RAW]
+    n = s[_FILL]
+    s[_ADLER] = host(5, "mc_adler", o[s[_SUMMED] : n], s[_ADLER])
+    k = mc_pack(s[_PACK], o[0 : n], last) - MC_WINDOW
+    if k > 0 {
+        paste(o, 0, o[k : n])
+        mc_pack_slide(s[_PACK], k)
+        n -= k
+    }
+    s[_FILL] = n
+    s[_SUMMED] = n
+}
+
+# ---- BMP: 24 bits, or 32 with a head that names the opacity
+fn mc_bmp(p, w, h) {
+    solid = mc_solid_all(p)
+    row = (w * 3 + 3) / 4 * 4
+    head = 54
+    if not solid { row = w * 4 head = 122 }
+    o = bytes(head + row * h + 4)
+    n = head + row * h
+    o[0] = 'B'
+    o[1] = 'M'
+    set4(o, 2, n)
+    set4(o, 10, head)
+    set4(o, 14, head - 14)
+    set4(o, 18, w)
+    set4(o, 22, h)
+    set2(o, 26, 1)
+    set2(o, 28, 32 - solid * 8)
+    set4(o, 34, row * h)
+    # 72 points for an inch
+    set4(o, 38, 2835)
+    set4(o, 42, 2835)
+    if not solid { set4(o, 30, 3) set4(o, 54, 0xff0000) set4(o, 58, 0xff00) set4(o, 62, 0xff) set4(o, 66, 0xff000000) set4(o, 70, 0x73524742) }
+    for y in 0 .. h {
+        r = p[(h - 1 - y) * w * 4 : (h - y) * w * 4]
+        d = o[head + y * row : head + y * row + row + 4]
+        if solid { host(5, "mc_to_bgr", d, r) } else { host(5, "mc_no_ghosts", d[0 : row], r) }
+    }
+    # the last row may have written behind the end
+    return o[0 : n]
+}
+
+# ---- JPEG, baseline. With the tables of the standard (ITU T.81, annex K)
+data _BRIGHT = 10 0b 0c 0e 0c 0a 10 0e 0d 0e 12 11 10 13 18 28 1a 18 16 16 18 31 23 25 1d 28 3a 33 3d 3c 39 33 38 37 40 48 5c 4e 40 44 57 45 37 38 50 6d 51 57 5f 62 67 68 67 3e 4d 71 79 70 64 78 5c 65 67 63
+data _TINT = 11 12 12 18 15 18 2f 1a 1a 2f 63 42 38 42 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63 63
+# For means and waves of the brightness, then of the colours: which table, how many codes of each length, what they mean
+data _CODES0 = 00 00 01 05 01 01 01 01 01 01 00 00 00 00 00 00 00 00 01 02 03 04 05 06 07 08 09 0a 0b
+data _CODES1 = 10 00 02 01 03 03 02 04 03 05 05 04 04 00 00 01 7d 01 02 03 00 04 11 05 12 21 31 41 06 13 51 61 07 22 71 14 32 81 91 a1 08 23 42 b1 c1 15 52 d1 f0 24 33 62 72 82 09 0a 16 17 18 19 1a 25 26 27 28 29 2a 34 35 36 37 38 39 3a 43 44 45 46 47 48 49 4a 53 54 55 56 57 58 59 5a 63 64 65 66 67 68 69 6a 73 74 75 76 77 78 79 7a 83 84 85 86 87 88 89 8a 92 93 94 95 96 97 98 99 9a a2 a3 a4 a5 a6 a7 a8 a9 aa b2 b3 b4 b5 b6 b7 b8 b9 ba c2 c3 c4 c5 c6 c7 c8 c9 ca d2 d3 d4 d5 d6 d7 d8 d9 da e1 e2 e3 e4 e5 e6 e7 e8 e9 ea f1 f2 f3 f4 f5 f6 f7 f8 f9 fa
+data _CODES2 = 01 00 03 01 01 01 01 01 01 01 01 01 00 00 00 00 00 00 01 02 03 04 05 06 07 08 09 0a 0b
+data _CODES3 = 11 00 02 01 02 04 04 03 04 07 05 04 04 00 01 02 77 00 01 02 03 11 04 05 21 31 06 12 41 51 07 61 71 13 22 32 81 08 14 42 91 a1 b1 c1 09 23 33 52 f0 15 62 72 d1 0a 16 24 34 e1 25 f1 17 18 19 1a 26 27 28 29 2a 35 36 37 38 39 3a 43 44 45 46 47 48 49 4a 53 54 55 56 57 58 59 5a 63 64 65 66 67 68 69 6a 73 74 75 76 77 78 79 7a 82 83 84 85 86 87 88 89 8a 92 93 94 95 96 97 98 99 9a a2 a3 a4 a5 a6 a7 a8 a9 aa b2 b3 b4 b5 b6 b7 b8 b9 ba c2 c3 c4 c5 c6 c7 c8 c9 ca d2 d3 d4 d5 d6 d7 d8 d9 da e2 e3 e4 e5 e6 e7 e8 e9 ea f2 f3 f4 f5 f6 f7 f8 f9 fa
+data _ZIG = 00 01 08 10 09 02 03 0a 11 18 20 19 12 0b 04 05 0c 13 1a 21 28 30 29 22 1b 14 0d 06 07 0e 15 1c 23 2a 31 38 39 32 2b 24 1d 16 0f 17 1e 25 2c 33 3a 3b 34 2d 26 1f 27 2e 35 3c 3d 36 2f 37 3e 3f
+const _J = 0            # for the kernels, see kernels/5_files.txt
+const _Q = 1            # divisors for brightness and colours
+const _ROWS = 2         # as many rows as a unit is high: brightness, and behind it the two colours
+const _HALF = 3         # the colours with half as many points across and down, or nil
+const _WAVES = 4
+const _OUT = 5          # what one row of units becomes
+const _CHAIN = 6        # what came out before
+const _SIZE = 7
+const _WIDE = 8         # points in a row, whole units
+const _PAPER = 9        # a row on white, or nil
+
+fn mc_jpeg(p, w, h, q) {
+    if q < 1 { q = 1 }
+    if q > 100 { q = 100 }
+    s = list(10)
+    u = 2 - (q > 89)
+    n = (w + u * 8 - 1) / (u * 8)
+    j = bytes(16384)
+    s[_J] = j
+    s[_WIDE] = n * u * 8
+    s[_ROWS] = bytes(s[_WIDE] * 3 * u * 8)
+    if u == 2 { s[_HALF] = bytes(n * 16 * 8) }
+    s[_WAVES] = bytes(n * (u * u + 2) * 128)
+    # a wave takes at most 27 bits, and twice as much if there are only 0xff
+    s[_OUT] = bytes(n * (u * u + 2) * 440 + 64)
+    if not mc_solid_all(p) { s[_PAPER] = bytes(w * 4) }
+    _keep(s, _jpeg_head(s, w | h << 32, q, u))
+    _plan(j, n, u)
+    for y in 0 .. (h + u * 8 - 1) / (u * 8) { _keep(s, _units(s, p, w | h << 32, y)) }
+    return _jpeg_end(s)
+}
+fn _keep(s, p) { c = list(2) c[0] = s[_CHAIN] c[1] = p s[_CHAIN] = c s[_SIZE] = s[_SIZE] + len(p) }
+fn _jpeg_end(s) {
+    j = s[_J]
+    # the last bits are filled up with ones
+    n = get4(j, 4)
+    o = s[_OUT]
+    set4(j, 0, 0)
+    if n & 7 { v = (get8(j, 8) & (1 << n) - 1) << 8 - (n & 7) | (1 << 8 - (n & 7)) - 1 n = (n + 7) / 8 } else { v = get8(j, 8) & (1 << n) - 1 n = n / 8 }
+    k = 0
+    while n > 0 { n -= 1 o[k] = v >> n * 8 & 255 k += 1 if o[k - 1] == 255 { o[k] = 0 k += 1 } }
+    r = bytes(s[_SIZE] + k + 2)
+    at = s[_SIZE]
+    paste(r, at, o[0 : k])
+    r[at + k] = 0xff
+    r[at + k + 1] = 0xd9
+    c = s[_CHAIN]
+    while kind(c) != 0 { at -= len(c[1]) paste(r, at, c[1]) c = c[0] }
+    return r
+}
+# Everything before the points. Makes the tables too. u: 2 if the colours have half as many points
+fn _jpeg_head(s, size, q, u) {
+    s[_SIZE] = 0
+    s[_Q] = bytes(1040)
+    a = _divisors(s[_Q][0 : 520], _BRIGHT, q, s[_WIDE] * 3)
+    b = _divisors(s[_Q][520 : 1040], _TINT, q, s[_WIDE] * 3)
+    if u == 2 { set4(s[_Q], 520 + 512, s[_WIDE] / 2) }
+    f = join("\xff\xc0\0\x11\x08", "    \x03\x01\x11\0\x02\x11\x01\x03\x11\x01")
+    f[11] = u << 4 | u
+    set2b(f, 5, size >> 32)
+    set2b(f, 7, size & 0xffff)
+    c = join(_code(s, _CODES0, 1024), _code(s, _CODES1, 1280), _code(s, _CODES2, 1536), _code(s, _CODES3, 1792))
+    return join(join("\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0", "\xff\xdb\0C\0", a, "\xff\xdb\0C\x01", b), f, c, "\xff\xda\0\x0c\x03\x01\0\x02\x11\x03\x11\0?\0")
+}
+# The factors for the file, in its order, and the divisors for the kernels
+fn _divisors(t, b, q, row) {
+    k = 200 - q * 2
+    if q < 50 { k = 5000 / q }
+    o = bytes(64)
+    for i in 0 .. 64 {
+        v = (b[i] * k + 50) / 100
+        if v < 1 { v = 1 }
+        if v > 255 { v = 255 }
+        o[i] = v
+        # the waves are 8 times as large as they should be
+        set4(t, _ZIG[i] * 4, (1 << 32) / (v * 8) + 1)
+        set4(t, 256 + _ZIG[i] * 4, v * 4)
+    }
+    set4(t, 512, row)
+    return o
+}
+# A table of codes for the file, and at element `to` for the kernels
+fn _code(s, c, to) {
+    v = 0
+    n = 17
+    for l in 1 .. 17 { for i in 0 .. c[l] { set4(s[_J], (to + c[n]) * 4, v | l << 16) v += 1 n += 1 } v = v << 1 }
+    h = bytes(4)
+    set4b(h, 0, 0xffc40000 | len(c) + 2)
+    return join(h, c)
+}
+# Which blocks belong to a unit: see mc_j_unit. n: units in a row
+fn _plan(j, n, u) {
+    for i in 0 .. 3 { set4(j, 128 + i * 16, 1024 + (i > 0) * 512) set4(j, 132 + i * 16, 1280 + (i > 0) * 512) }
+    k = 0
+    for y in 0 .. u { for x in 0 .. u { set4(j, 256 + k * 16, y * n * u + x) set4(j, 260 + k * 16, u) k += 1 } }
+    for i in 1 .. 3 { set4(j, 256 + k * 16, (u * u + i - 1) * n) set4(j, 260 + k * 16, 1) set4(j, 264 + k * 16, i) k += 1 }
+    set4(j, 60, k)
+}
+# Row y of the units, packed
+fn _units(s, p, size, y) {
+    j = s[_J]
+    n = s[_WIDE]
+    u = 2 - (kind(s[_HALF]) == 0)
+    _take(s, p, size, y * u * 8)
+    c = s[_WAVES]
+    k = n * 16
+    for i in 0 .. u { host(5, "mc_j_blocks_of", c[i * k : (i + 1) * k], s[_ROWS][i * n * 24 : len(s[_ROWS])], s[_Q][0 : 520]) }
+    q = s[_Q][520 : 1040]
+    if u == 1 { for i in 1 .. 3 { host(5, "mc_j_blocks_of", c[i * k : (i + 1) * k], s[_ROWS][i * n : len(s[_ROWS])], q) } } else {
+        for i in 0 .. 2 { host(5, "mc_j_blocks_of", c[2 * k + i * k / 2 : 2 * k + (i + 1) * k / 2], s[_HALF][i * n * 4 : (i + 1) * n * 4], q) }
+        _beyond(c, size & 0xffffffff, (size >> 32) - y * 16, n / 8)
+    }
+    set4(j, 0, 0)
+    set4(j, 48, n / (u * 8) * get4(j, 60))
+    set4(j, 52, 0)
+    set4(j, 56, 0)
+    host(5, "mc_j_code_units", j, c, s[_OUT])
+    return join(s[_OUT][0 : get4(j, 0)])
+}
+# The next rows of points, as brightness and colours. Below the picture they are like its last row
+fn _take(s, p, size, y) {
+    w = size & 0xffffffff
+    n = s[_WIDE]
+    r = s[_ROWS]
+    m = len(r) / (n * 3)
+    for i in 0 .. m {
+        o = r[i * n * 3 : (i + 1) * n * 3]
+        k = y + i
+        if k >= size >> 32 { paste(o, 0, r[(i - 1) * n * 3 : i * n * 3]) continue }
+        a = p[k * w * 4 : (k + 1) * w * 4]
+        if kind(s[_PAPER]) != 0 { host(5, "mc_on_white", s[_PAPER], a) a = s[_PAPER] }
+        host(5, "mc_to_ycc", o, a, n)
+    }
+    if m == 8 { return 0 }
+    for i in 0 .. 8 {
+        # where both rows are missing, the colours are like those of the row before, and not like the last row
+        beyond = i > 0 and y + i * 2 >= size >> 32
+        for k in 0 .. 2 {
+            at = (k * 8 + i) * n / 2
+            o = s[_HALF][at : at + n / 2]
+            if beyond { paste(o, 0, s[_HALF][at - n / 2 : at]) } else { host(5, "mc_j_half", o, r[(i * 6 + 1 + k) * n : (i * 6 + 5 + k) * n], n * 3) }
+        }
+    }
+}
+# Blocks of brightness that lie wholly beyond the picture take the mean of the one before, because that costs least. n: how many are in a row
+fn _beyond(c, w, h, n) {
+    if (w + 7) / 8 < n { for i in 1 .. 3 { _like(c, i * n - 1, i * n - 2) } }
+    if h < 9 { for i in 0 .. n { _like(c, n + i, i | 1) } }
+}
+fn _like(c, i, k) { b = c[i * 128 : i * 128 + 128] paste(b, 0, bytes(128)) set2(b, 0, get2(c, k * 128)) }

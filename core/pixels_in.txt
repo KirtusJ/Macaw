@@ -1,0 +1,1120 @@
+# Pictures from files: PNG, JPEG, BMP, PPM, PGM and GIF. Knows nothing about files or windows: bytes in, points out.
+#   mc_read(b)    a list: width, height, points as 0xAARRGGBB, 4 bytes each. Or bytes: the reason why it cannot be read
+#   mc_read_size(b)    width | height << 32 as mc_read will give them, from the head alone. 0 if it is unknown or not allowed
+#   mc_read_lost(b)    what mc_read leaves out, as a short sentence. Empty bytes if that is nothing
+# Colours are taken as they are stored: gAMA, ICC and the like are not looked at. The turn that a camera notes in a JPEG (EXIF) is carried out.
+# Some of it began as lib/png.txt, lib/picture.txt and lib/jpeg.txt of Humboldt OS (MIT, Kirtus Justus)
+use packing
+
+const MC_SIDE = 16384           # the longest side
+const MC_POINTS = 64000000      # the most points
+
+# ---- Reasons
+const _KIND = 1
+const _DAMAGED = 2
+const _ENDS = 3
+const _LARGE = 4
+const _SUM = 5
+const _PRINT = 6
+const _JKIND = 7
+const _BKIND = 8
+const _EMPTY = 9
+data _REASONS = "\0this is not a kind of picture that can be read here\0the picture is damaged\0the file ends too early\0the picture is too large\0the picture is damaged: a checksum is wrong\0JPEG with colours for print (CMYK) cannot be read here\0this kind of JPEG cannot be read here\0this kind of BMP cannot be read here\0the picture has no points\0"
+fn mc_reason(k) { at = 0 while k > 0 { at = find(_REASONS, 0, at) + 1 k -= 1 } return _REASONS[at : find(_REASONS, 0, at)] }
+
+# What reading works with
+const _W = 0
+const _H = 1
+const _P = 2            # the points
+const _BAD = 3          # the number of the reason, 0 if all is well
+const _ALL = 4          # the points and what mc_read adds. From here on each kind has its own
+
+fn mc_read(b) {
+    # all in one piece, because then nothing else that was made on the way stays: the points, width and height in 4 bytes each, and 1. Or a reason and 0
+    r = _all(b)
+    n = len(r) - 9
+    if r[n + 8] == 0 { return r[0 : n + 8] }
+    o = list(3)
+    o[0] = get4(r, n)
+    o[1] = get4(r, n + 4)
+    o[2] = r[0 : n]
+    return o
+}
+fn _all(b) {
+    s = list(40)
+    s[_BAD] = 0
+    k = 0
+    if len(b) > 13 { k = get4b(b, 0) }
+    # the first byte makes clear that it is no text, so what is damaged behind it is a damaged PNG
+    if k == 0x89504e47 { _png(s, b) }
+    else if k >> 8 == 0xffd8ff { _jpeg(s, b) }
+    else if k >> 16 == 0x424d { _bmp(s, b) }
+    else if k >> 16 == 0x5035 or k >> 16 == 0x5036 { _ppm(s, b) }
+    else if k == 0x47494638 { _gif(s, b) }
+    else { s[_BAD] = _KIND }
+    if s[_BAD] { return join(mc_reason(s[_BAD]), "\0") }
+    return s[_ALL]
+}
+# Room for the points, once width and height are known
+fn _room(s) {
+    n = s[_W] * s[_H] * 4
+    r = bytes(n + 9)
+    set4(r, n, s[_W])
+    set4(r, n + 4, s[_H])
+    r[n + 8] = 1
+    s[_ALL] = r
+    s[_P] = r[0 : n]
+}
+fn _no(s, why) { if s[_BAD] == 0 { s[_BAD] = why } return 0 }
+# Is this size allowed?
+fn _fits(s, w, h) {
+    if w < 1 or h < 1 { return _no(s, _EMPTY) }
+    if w > MC_SIDE or h > MC_SIDE { return _no(s, _LARGE) }
+    if w * h > MC_POINTS { return _no(s, _LARGE) }
+    s[_W] = w
+    s[_H] = h
+    return 1
+}
+# Row y of the points
+fn _row(s, y) { n = s[_W] * 4 return s[_P][y * n : (y + 1) * n] }
+
+# ---- PNG
+const _DEPTH = 5
+const _TYPE = 6         # 0 brightness, 2 colours, 3 a table of colours, 4 brightness and opacity, 6 colours and opacity
+const _LACED = 7
+const _PLTE = 8
+const _TRNS = 9
+const _DATA = 10        # all parts IDAT as one
+const _Z = 11           # mc_unpacker
+const _O = 12           # what was unpacked last
+const _FROM = 13        # where the next row begins in it
+const _SUMMED = 14      # up to where the checksum has come
+const _ADLER = 15
+const _LOOK = 16        # a table for mc_look
+const _BITS = 17        # for each point
+const _KEY = 18         # what is clear: a number, -1 if nothing is
+const _WIDER = 19       # a row of 16 bits, made to 8
+
+fn _png(s, b) {
+    if get8(b, 0) != 0x0a1a0a0d474e5089 { return _no(s, _DAMAGED) }
+    if not _png_parts(s, b) { return 0 }
+    if not _png_table(s) { return 0 }
+    w = s[_W]
+    h = s[_H]
+    n = s[_BITS]
+    # nothing can be packed to less than 1/1032, so a small file is no large picture
+    if ((w * n + 7) / 8 + 1) * h / 1032 > len(s[_DATA]) { return _no(s, _ENDS) }
+    d = s[_DATA]
+    if len(d) < 6 { return _no(s, _ENDS) }
+    k = get2b(d, 0)
+    if d[0] & 15 != 8 or d[0] > 0x78 or k % 31 != 0 or d[1] & 32 != 0 { return _no(s, _DAMAGED) }
+    s[_DATA] = d[2 : len(d)]
+    _room(s)
+    s[_Z] = mc_unpacker()
+    mc_unpack_to(s[_Z], 32768)
+    s[_O] = bytes(32768 + 262144 + w * n / 8 + 600)
+    s[_FROM] = 32768
+    s[_SUMMED] = 32768
+    s[_ADLER] = 1
+    if s[_DEPTH] == 16 { s[_WIDER] = bytes(w * n / 16) }
+    if s[_LACED] { for i in 0 .. 7 { if s[_BAD] == 0 { _pass(s, i) } } } else { _rows(s) }
+    if s[_BAD] == 0 { _png_end(s) }
+}
+# The parts of the file
+fn _png_parts(s, b) {
+    at = 8
+    sums = mc_crc_new()
+    data_ = list(4)     # how many bytes there are, where the first ones are, and whether they lie in one piece
+    data_[0] = 0
+    loop {
+        if at + 12 > len(b) { break }
+        n = get4b(b, at)
+        k = get4b(b, at + 4)
+        if n > len(b) - at - 12 { return _no(s, _ENDS) }
+        p = b[at + 8 : at + 8 + n]
+        good = mc_crc_of(sums, b[at + 4 : at + 8 + n], 0) == get4b(b, at + 8 + n)
+        if at == 8 and k != 0x49484452 { return _no(s, _DAMAGED) }
+        # a part that one could do without is left out if it is damaged, and the picture is refused if another one is
+        if not good and k & 0x20000000 == 0 { return _no(s, _SUM) }
+        if k == 0x49484452 { if at > 8 { return _no(s, _DAMAGED) } if not _png_head(s, p) { return 0 } }
+        else if k == 0x49444154 { if data_[0] == 0 { data_[1] = at } data_[0] = data_[0] + n data_[2] = at + 12 + n }
+        else if k == 0x504c5445 { if n % 3 != 0 or n > 768 or n == 0 { return _no(s, _DAMAGED) } s[_PLTE] = p }
+        else if k == 0x74524e53 { if good { s[_TRNS] = p } }
+        else if k == 0x49454e44 { break }
+        else if k & 0x20000000 == 0 { return _no(s, _DAMAGED) }
+        at += 12 + n
+    }
+    if at == 8 or data_[0] == 0 { return _no(s, _ENDS) }
+    n = data_[0]
+    at = data_[1]
+    if get4b(b, at) == n { s[_DATA] = b[at + 8 : at + 8 + n] return 1 }
+    s[_DATA] = _together(b, at, data_[2], n)
+    return 1
+}
+# All bytes of the parts IDAT from `at` to `end`
+fn _together(b, at, end, n) {
+    o = bytes(n)
+    k = 0
+    while at < end {
+        n = get4b(b, at)
+        if get4b(b, at + 4) == 0x49444154 { paste(o, k, b[at + 8 : at + 8 + n]) k += n }
+        at += 12 + n
+    }
+    return o
+}
+fn _png_head(s, p) {
+    if len(p) != 13 { return _no(s, _DAMAGED) }
+    w = get4b(p, 0)
+    h = get4b(p, 4)
+    d = p[8]
+    t = p[9]
+    if d != 1 and d != 2 and d != 4 and d != 8 and d != 16 { return _no(s, _DAMAGED) }
+    if t > 6 or t == 1 or t == 5 or (t != 0 and t != 3 and d < 8) or (t == 3 and d == 16) { return _no(s, _DAMAGED) }
+    if p[10] != 0 or p[11] != 0 or p[12] > 1 { return _no(s, _DAMAGED) }
+    s[_DEPTH] = d
+    s[_TYPE] = t
+    s[_LACED] = p[12]
+    n = 1
+    if t == 2 { n = 3 }
+    if t == 4 { n = 2 }
+    if t == 6 { n = 4 }
+    s[_BITS] = n * d
+    return _fits(s, w, h)
+}
+# The table for up to 8 bits, and what is clear
+fn _png_table(s) {
+    t = s[_TYPE]
+    d = s[_DEPTH]
+    s[_KEY] = -1
+    c = s[_TRNS]
+    l = bytes(257 * 4)
+    s[_LOOK] = l
+    set4(l, 1024, d - d / 16 * 8)
+    if t == 3 {
+        p = s[_PLTE]
+        if kind(p) == 0 { return _no(s, _DAMAGED) }
+        for i in 0 .. 256 {
+            v = 0xff000000
+            if i * 3 < len(p) { v = v | p[i * 3] << 16 | p[i * 3 + 1] << 8 | p[i * 3 + 2] }
+            if kind(c) != 0 { if i < len(c) { v = v & 0xffffff | c[i] << 24 } }
+            set4(l, i * 4, v)
+        }
+        return 1
+    }
+    if kind(c) != 0 {
+        if t == 0 and len(c) > 1 { s[_KEY] = get2b(c, 0) if d == 16 { s[_KEY] = get2(c, 0) } }
+        if t == 2 and len(c) > 5 { s[_KEY] = c[1] << 16 | c[3] << 8 | c[5] if d == 16 { s[_KEY] = get4(c, 0) | get2(c, 4) << 32 | 1 << 48 } }
+    }
+    if t == 0 {
+        n = 255
+        if d < 8 { n = (1 << d) - 1 }
+        for i in 0 .. n + 1 { set4(l, i * 4, 0xff000000 | i * 255 / n * 0x10101) }
+        if d < 16 and s[_KEY] >= 0 and s[_KEY] <= n { set4(l, s[_KEY] * 4, s[_KEY] * 255 / n * 0x10101) }
+    }
+    return 1
+}
+fn _larger(a, b) { if a > b { return a } return b }
+fn _smaller(a, b) { if a < b { return a } return b }
+# The next n bytes of the picture. nil if there are none
+fn _next(s, n) {
+    z = s[_Z]
+    o = s[_O]
+    while mc_unpacked_to(z) - s[_FROM] < n {
+        at = mc_unpacked_to(z)
+        k = mc_unpack(z, s[_DATA], o)
+        got = mc_unpacked_to(z)
+        s[_ADLER] = host(5, "mc_adler", o[s[_SUMMED] : got], s[_ADLER])
+        s[_SUMMED] = got
+        if k == 2 { _no(s, _DAMAGED) return nil }
+        if got - s[_FROM] >= n { break }
+        if k != 1 { _no(s, _ENDS) return nil }
+        # to the front with it: what was not used yet, and the last 32768 bytes, which can be asked for again
+        k = _smaller(s[_FROM], got - 32768)
+        paste(o, 0, o[k : got])
+        mc_unpack_to(z, got - k)
+        s[_SUMMED] = got - k
+        s[_FROM] = s[_FROM] - k
+    }
+    at = s[_FROM]
+    s[_FROM] = at + n
+    return o[at : at + n]
+}
+# Rows as they lie in the file, w points wide: calls _line for each. step 0: all of the picture. Otherwise a pass: its number + 1
+fn _rows(s) { _some_rows(s, s[_W], s[_H], 0) }
+fn _some_rows(s, w, h, pass) {
+    n = (w * s[_BITS] + 7) / 8
+    last = bytes(n)
+    now = bytes(n)
+    how = _larger(s[_BITS] / 8, 1) << 8
+    line = now
+    if pass { line = bytes(w * 4) }
+    for y in 0 .. h {
+        r = _next(s, n + 1)
+        if kind(r) == 0 { return 0 }
+        paste(now, 0, r[1 : n + 1])
+        k = r[0]
+        if k > 4 { return _no(s, _DAMAGED) }
+        if k { host(5, "mc_unfilter", now, last, how | k) }
+        if pass { _line(s, line, now) _laced(s, line, y, pass - 1) } else { _line(s, _row(s, y), now) }
+        r = last
+        last = now
+        now = r
+    }
+}
+# From the bytes of a row to points
+fn _line(s, o, r) {
+    t = s[_TYPE]
+    q = r
+    if s[_DEPTH] == 16 { q = s[_WIDER][0 : len(r) / 2] host(5, "mc_png_16", q, r) }
+    if t == 0 or t == 3 { host(5, "mc_look", o, q, s[_LOOK]) }
+    if t == 2 { k = s[_KEY] if k < 0 or s[_DEPTH] == 16 { k = 1 << 24 } host(5, "mc_png_rgb", o, q, k) }
+    if t == 4 { host(5, "mc_png_ga", o, q) }
+    if t == 6 { host(5, "mc_png_rgba", o, q) }
+    if s[_DEPTH] == 16 and s[_KEY] >= 0 { host(5, "mc_png_key", o, r, s[_KEY]) }
+}
+# The seven passes of Adam7: where they begin, and how far their points are apart. Across, down
+data _ADAM = 00 00 08 08 04 00 08 08 00 04 04 08 02 00 04 04 00 02 02 04 01 00 02 02 00 01 01 02
+fn _pass(s, i) {
+    a = _ADAM[i * 4 : i * 4 + 4]
+    w = (s[_W] - a[0] + a[2] - 1) / a[2]
+    h = (s[_H] - a[1] + a[3] - 1) / a[3]
+    if w < 1 or h < 1 { return 0 }
+    _some_rows(s, w, h, i + 1)
+}
+fn _laced(s, line, y, i) {
+    a = _ADAM[i * 4 : i * 4 + 4]
+    host(5, "mc_spread", _row(s, a[1] + y * a[3]), line, a[0] | a[2] << 32)
+}
+# What follows the last row: nothing that counts, and the checksum of zlib. Where there is much more, nobody looks at it
+fn _png_end(s) {
+    z = s[_Z]
+    d = s[_DATA]
+    k = mc_unpack(z, d, s[_O])
+    s[_ADLER] = host(5, "mc_adler", s[_O][s[_SUMMED] : mc_unpacked_to(z)], s[_ADLER])
+    at = mc_unpack_used(z)
+    if k == 0 and at + 4 <= len(d) { if get4b(d, at) != s[_ADLER] { return _no(s, _SUM) } }
+    if k == 2 { return _no(s, _DAMAGED) }
+}
+
+# ---- BMP
+const _MASKS = 5        # for each colour and the opacity: which bits, 4 numbers of 4 bytes
+const _LOOKB = 16
+
+fn _bmp(s, b) {
+    if len(b) < 30 { return _no(s, _ENDS) }
+    at = get4(b, 10)
+    head = get4(b, 14)
+    if head == 12 {
+        # the oldest kind
+        w = get2(b, 18) h = get2(b, 20) n = get2(b, 24) k = 0
+        c = 3
+    } else {
+        if head < 40 or head > 200 { return _no(s, _BKIND) }
+        if len(b) < 14 + head { return _no(s, _ENDS) }
+        w = signed(get4(b, 18), 32) h = signed(get4(b, 22), 32) n = get2(b, 28) k = get4(b, 30)
+        c = 4
+    }
+    up = 1
+    if h < 0 { h = -h up = 0 }
+    if not _fits(s, w, h) { return 0 }
+    if k != 0 and k != 3 and k != 6 or (k != 0 and n != 16 and n != 32) { return _no(s, _BKIND) }
+    if n != 1 and n != 4 and n != 8 and n != 16 and n != 24 and n != 32 { return _no(s, _BKIND) }
+    row = (w * n + 31) / 32 * 4
+    # some programs leave out what fills the last row up
+    if at > len(b) or row * (h - 1) + (w * n + 7) / 8 > len(b) - at { return _no(s, _ENDS) }
+    if n < 9 { _bmp_table(s, b, n, c) }
+    if n == 16 or n == 32 { if not _bmp_masks(s, b, n, k) { return 0 } }
+    _room(s)
+    for y in 0 .. h {
+        i = at + y * row
+        o = _row(s, y)
+        if up { o = _row(s, h - 1 - y) }
+        _bmp_row(s, o, b[i : i + (w * n + 7) / 8], n)
+    }
+}
+fn _bmp_table(s, b, n, c) {
+    head = get4(b, 14)
+    l = bytes(257 * 4)
+    set4(l, 1024, n)
+    m = 1 << n
+    if head > 12 { k = get4(b, 46) if k > 0 and k < m { m = k } }
+    for i in 0 .. 256 {
+        at = 14 + head + i * c
+        v = 0xff000000
+        if i < m and at + 3 <= len(b) { v = v | b[at + 2] << 16 | b[at + 1] << 8 | b[at] }
+        set4(l, i * 4, v)
+    }
+    s[_LOOKB] = l
+}
+# Which bits are which colour: red, green, blue, opacity. Each has to be one piece
+fn _bmp_masks(s, b, n, k) {
+    m = bytes(16)
+    s[_MASKS] = m
+    if k == 0 {
+        if n == 16 { set4(m, 0, 0x7c00) set4(m, 4, 0x3e0) set4(m, 8, 0x1f) } else { set4(m, 0, 0xff0000) set4(m, 4, 0xff00) set4(m, 8, 0xff) }
+        return 1
+    }
+    n = 12
+    if get4(b, 14) >= 56 or k == 6 { n = 16 }
+    if len(b) < 54 + n { return _no(s, _ENDS) }
+    paste(m, 0, b[54 : 54 + n])
+    for i in 0 .. 4 {
+        v = get4(m, i * 4)
+        if v { while v & 1 == 0 { v = v >> 1 } }
+        if v & v + 1 { return _no(s, _BKIND) }
+    }
+    return 1
+}
+fn _bmp_row(s, o, r, n) {
+    if n < 9 { host(5, "mc_look", o, r, s[_LOOKB]) return 0 }
+    if n == 24 { host(5, "mc_bgr", o, r) return 0 }
+    if n == 16 { host(5, "mc_masked2", o, r, s[_MASKS]) } else { host(5, "mc_masked", o, r, s[_MASKS]) }
+}
+
+# ---- PPM and PGM: P6 and P5
+fn _ppm(s, b) {
+    l = bytes(24)
+    at = 2
+    for i in 0 .. 3 {
+        at = _word(b, at)
+        v = 0
+        n = 0
+        while at < len(b) { c = b[at] - '0' if c < 0 or c > 9 or v > 99999 { break } v = v * 10 + c at += 1 n += 1 }
+        if n == 0 { if at >= len(b) { return _no(s, _ENDS) } return _no(s, _DAMAGED) }
+        set8(l, i * 8, v)
+    }
+    if at >= len(b) { return _no(s, _ENDS) }
+    m = get8(l, 16)
+    if m < 1 or m > 65535 or b[at] > ' ' { return _no(s, _DAMAGED) }
+    at += 1
+    if not _fits(s, get8(l, 0), get8(l, 8)) { return 0 }
+    n = 1
+    if b[1] == '6' { n = 3 }
+    row = s[_W] * n
+    if m > 255 { row = row * 2 }
+    if row * s[_H] > len(b) - at { return _no(s, _ENDS) }
+    _room(s)
+    t = bytes(1028)
+    for i in 0 .. 256 { set4(t, i * 4, 0xff000000 | i * 0x10101) }
+    set4(t, 1024, 8)
+    k = bytes(s[_W] * n)
+    for y in 0 .. s[_H] {
+        r = b[at + y * row : at + y * row + row]
+        if m != 255 { host(5, "mc_scaled", k, r, m) r = k }
+        if n == 1 { host(5, "mc_look", _row(s, y), r, t) } else { host(5, "mc_png_rgb", _row(s, y), r, 1 << 24) }
+    }
+}
+# The next place that is neither space nor remark
+fn _word(b, at) {
+    while at < len(b) {
+        if b[at] == '#' { while at < len(b) { if b[at] == '\n' { break } at += 1 } } else if b[at] > ' ' { break } else { at += 1 }
+    }
+    return at
+}
+
+# ---- GIF: the first picture of it
+fn _gif(s, b) {
+    if b[4] != '7' and b[4] != '9' or b[5] != 'a' { return _no(s, _KIND) }
+    w = get2(b, 6)
+    h = get2(b, 8)
+    if not _fits(s, w, h) { return 0 }
+    at = 13
+    all = ""
+    if b[10] & 128 { n = 3 << (b[10] & 7) + 1 if at + n > len(b) { return _no(s, _ENDS) } all = b[at : at + n] at += n }
+    clear = -1
+    loop {
+        if at >= len(b) { return _no(s, _ENDS) }
+        k = b[at]
+        if k == 0x2c { return _gif_picture(s, b, at + 1, _gif_table(all, clear)) }
+        if k == 0x3b { return _no(s, _EMPTY) }
+        if k != 0x21 { return _no(s, _DAMAGED) }
+        if at + 7 < len(b) { if b[at + 1] == 0xf9 and b[at + 2] == 4 { clear = -1 if b[at + 3] & 1 { clear = b[at + 6] } } }
+        at = _gif_skip(b, at + 2)
+    }
+}
+# Behind blocks, each of which begins with its length. An empty one ends them
+fn _gif_skip(b, at) { while at < len(b) { if b[at] == 0 { return at + 1 } at += b[at] + 1 } return at }
+# The table for mc_look, and behind it which number is clear, or -1 & 0xffff
+fn _gif_table(c, clear) {
+    l = bytes(1032)
+    set4(l, 1024, 8)
+    set4(l, 1028, clear & 0xffff)
+    for i in 0 .. 256 {
+        v = 0xff000000
+        if i * 3 + 2 < len(c) { v = v | c[i * 3] << 16 | c[i * 3 + 1] << 8 | c[i * 3 + 2] }
+        if i == clear { v = v & 0xffffff }
+        set4(l, i * 4, v)
+    }
+    return l
+}
+fn _gif_picture(s, b, at, l) {
+    if at + 10 > len(b) { return _no(s, _ENDS) }
+    p = b[at : at + 9]
+    x = get2(p, 0) + get2(p, 4)
+    y = get2(p, 2) + get2(p, 6)
+    if get2(p, 4) == 0 or get2(p, 6) == 0 { return _no(s, _EMPTY) }
+    # one that reaches beyond the picture makes it larger, as others do it
+    if not _fits(s, _larger(s[_W], x), _larger(s[_H], y)) { return 0 }
+    at += 9
+    if p[8] & 128 {
+        n = 3 << (p[8] & 7) + 1
+        if at + n >= len(b) { return _no(s, _ENDS) }
+        l = _gif_table(b[at : at + n], signed(get2(l, 1028), 16))
+        at += n
+    }
+    n = b[at]
+    if n < 2 or n > 8 { return _no(s, _DAMAGED) }
+    d = _gif_data(b, at + 1)
+    o = _gif_numbers(s, d, n, get2(p, 4) * get2(p, 6))
+    if s[_BAD] == 0 { _room(s) _gif_rows(s, p, o, l) }
+}
+# The packed bytes in one piece, and 4 more
+fn _gif_data(b, at) {
+    n = 0
+    i = at
+    while i < len(b) { if b[i] == 0 { break } n += _smaller(b[i], len(b) - i - 1) i += b[i] + 1 }
+    o = bytes(n + 4)
+    n = 0
+    while at < len(b) {
+        if b[at] == 0 { break }
+        i = _smaller(b[at], len(b) - at - 1)
+        paste(o, n, b[at + 1 : at + 1 + i])
+        n += i
+        at += b[at] + 1
+    }
+    return o
+}
+# The numbers of the colours. n: bits of a code at the beginning, less one. m: how many points
+fn _gif_numbers(s, d, n, m) {
+    # a code of at least 3 bits stands for at most 4096 points
+    if m / 4096 > len(d) * 3 { return _no(s, _ENDS) }
+    o = bytes(m)
+    z = bytes(49152)
+    set4(z, 0, 1 << n)
+    k = 1
+    while k == 1 {
+        set4(z, 12, (1 << n) + 2)
+        set4(z, 16, n + 1)
+        set4(z, 20, 0)
+        k = host(5, "mc_gif", z, d, o)
+    }
+    if k == 3 { return _no(s, _DAMAGED) }
+    if k == 4 { return _no(s, _ENDS) }
+    # an end that comes too early: what is missing is no point of the first colour, so it is a damaged file
+    if get4(z, 4) < m { return _no(s, _ENDS) }
+    return o
+}
+fn _part(b, i, n) { return b[i : i + n] }
+# Every 8th row, those between them, and so on: where a round begins, and its step
+data _GIFROWS = 00 08 04 08 02 04 01 02
+fn _gif_rows(s, p, o, l) {
+    x = get2(p, 0)
+    w = get2(p, 4)
+    h = get2(p, 6)
+    y = 0
+    round = 0
+    step = 1
+    if p[8] & 64 { step = 8 }
+    for i in 0 .. h {
+        host(5, "mc_look", _part(_row(s, get2(p, 2) + y), x * 4, w * 4), _part(o, i * w, w), l)
+        y += step
+        while y >= h and i < h - 1 { round += 1 y = _GIFROWS[round * 2] step = _GIFROWS[round * 2 + 1] }
+    }
+}
+
+# ---- JPEG: baseline and progressive, one colour or three. The same points as libjpeg makes them
+const _J = 5            # for the kernels, see kernels/5_files.txt
+const _N = 6            # how many colours
+const _C = 7            # for each colour 64 bytes, see below
+const _TABLES = 8       # 4 tables of 64 factors
+const _PLANES = 9       # the points of each colour, a byte each
+const _OWN = 10         # the factors of each colour
+const _WAVES = 11       # waves of all colours: of all blocks if it is progressive, otherwise of one row
+const _ROUNDS = 12      # whether it is progressive
+const _EVERY = 13       # how many units there are from mark to mark, 0 without marks
+const _HM = 14
+const _VM = 15
+const _MX = 16          # units in a row
+const _MY = 17          # rows of them
+const _PLAIN = 18       # the packed bytes up to the next mark, without what is only there to avoid false marks
+const _PLAINN = 19
+const _SPACE = 20       # what the file says about its colours: 0 nothing, 1 JFIF, 2 red, green and blue, 3 brightness and colours
+const _TURN = 21        # how the camera was held: 1 to 8
+const _WORK = 22
+const _USED = 23        # how much of _PLAIN was used
+const _CHROMA = 24      # a row of two colours, as wide as the picture
+const _ZERO = 25
+# For each colour, numbers of 4 bytes: 0 its name, 4 and 8 how many blocks of it a unit has across and down, 12 its factors, 16 blocks in a row, 20 rows of them,
+# 24 blocks that lie in a row in memory, 28 how many points it has across, 32 and down, 36 where its waves begin (in blocks), 40 whether a scan had it, 44 its tables
+data _ORDER = 00 01 08 10 09 02 03 0a 11 18 20 19 12 0b 04 05 0c 13 1a 21 28 30 29 22 1b 14 0d 06 07 0e 15 1c 23 2a 31 38 39 32 2b 24 1d 16 0f 17 1e 25 2c 33 3a 3b 34 2d 26 1f 27 2e 35 3c 3d 36 2f 37 3e 3f
+
+fn _jpeg(s, b) {
+    s[_J] = bytes(40960)
+    s[_N] = 0
+    s[_TABLES] = bytes(4 * 256)
+    s[_EVERY] = 0
+    s[_SPACE] = 0
+    s[_TURN] = 1
+    s[_WORK] = 0
+    at = 2
+    loop {
+        # some programs put more than one 0xff before a mark, or something else between them
+        while at < len(b) { if b[at] == 0xff { break } at += 1 }
+        while at < len(b) { if b[at] != 0xff { break } at += 1 }
+        if at >= len(b) { return _no(s, _ENDS) }
+        k = b[at]
+        at += 1
+        if k == 0xd9 { break }
+        if k == 0 or k == 1 or k > 0xcf and k < 0xd9 { continue }
+        if at + 2 > len(b) { return _no(s, _ENDS) }
+        n = get2b(b, at)
+        if n < 2 { return _no(s, _DAMAGED) }
+        if at + n > len(b) { return _no(s, _ENDS) }
+        p = b[at + 2 : at + n]
+        at += n
+        if k == 0xda { at = _scan(s, b, p, at) if s[_BAD] == 0 and _finished(s) { break } } else { _segment(s, p, k, len(b)) }
+        if s[_BAD] { return 0 }
+    }
+    if s[_N] == 0 { return _no(s, _ENDS) }
+    for i in 0 .. s[_N] { if get4(s[_C], i * 64 + 40) == 0 { return _no(s, _ENDS) } }
+    if s[_ROUNDS] { for i in 0 .. s[_N] { for y in 0 .. (get4(s[_C], i * 64 + 32) + 7) / 8 { _block_row(s, i, y, y) } } }
+    _room(s)
+    _colours(s)
+    if s[_TURN] > 1 { _turned(s) }
+}
+# Is nothing more to come? A progressive file says it itself
+fn _finished(s) {
+    if s[_ROUNDS] { return 0 }
+    for i in 0 .. s[_N] { if get4(s[_C], i * 64 + 40) == 0 { return 0 } }
+    return 1
+}
+fn _segment(s, p, k, size) {
+    if k == 0xdb { return _factors(s, p) }
+    if k == 0xc4 { return _codes(s, p) }
+    if k == 0xdd { if len(p) < 2 { return _no(s, _DAMAGED) } s[_EVERY] = get2b(p, 0) }
+    if k == 0xe0 and len(p) > 4 { if get4b(p, 0) == 0x4a464946 { s[_SPACE] = 1 } }
+    if k == 0xe1 { s[_TURN] = _held(p) }
+    if k == 0xee and len(p) > 11 and s[_SPACE] == 0 { if get4b(p, 0) == 0x41646f62 { s[_SPACE] = 3 - (p[11] == 0) } }
+    if k > 0xbf and k < 0xd0 and k != 0xc4 {
+        if k > 0xc2 { return _no(s, _JKIND) }
+        if s[_N] { return _no(s, _DAMAGED) }
+        s[_ROUNDS] = k == 0xc2
+        return _frame(s, p, size)
+    }
+    return 1
+}
+fn _factors(s, p) {
+    i = 0
+    while i < len(p) {
+        t = p[i] & 15
+        wide = p[i] >> 4
+        i += 1
+        if t > 3 or wide > 1 or i + 64 + wide * 64 > len(p) { return _no(s, _DAMAGED) }
+        for k in 0 .. 64 { if wide { v = get2b(p, i + k * 2) } else { v = p[i + k] } set4(s[_TABLES], t * 256 + _ORDER[k] * 4, v) }
+        i += 64 + wide * 64
+    }
+    return 1
+}
+fn _codes(s, p) {
+    i = 0
+    while i < len(p) {
+        t = p[i]
+        if i + 17 > len(p) or t & 15 > 3 or t > 0x13 { return _no(s, _DAMAGED) }
+        n = 0
+        for l in 1 .. 17 { n += p[i + l] }
+        if n > 256 or i + 17 + n > len(p) { return _no(s, _DAMAGED) }
+        t = 4096 + ((t >> 4) * 4 + (t & 15)) * 4096
+        if not _code_table(s[_J][t : t + 4096], p[i + 1 : i + 17], p[i + 17 : i + 17 + n]) { return _no(s, _DAMAGED) }
+        i += 17 + n
+    }
+    return 1
+}
+# t: as the kernels want it. c: how many codes there are of each length, m: what they mean
+fn _code_table(t, c, m) {
+    paste(t, 0, bytes(4096))
+    v = 0
+    n = 0
+    for l in 1 .. 17 {
+        set4(t, (544 + l) * 4, n - v & 0xffffffff)
+        for i in 0 .. c[l - 1] {
+            if v >> l { return 0 }
+            if l < 10 { for x in v << 9 - l .. v + 1 << 9 - l { set4(t, x * 4, l | m[n] << 8) } }
+            set4(t, (576 + n) * 4, m[n])
+            v += 1
+            n += 1
+        }
+        if v > 1 << l { return 0 }
+        set4(t, (512 + l) * 4, v << 16 - l)
+        v = v << 1
+    }
+    return 1
+}
+fn _frame(s, p, size) {
+    if len(p) < 6 { return _no(s, _DAMAGED) }
+    n = p[5]
+    if p[0] != 8 { return _no(s, _JKIND) }
+    if n == 4 { return _no(s, _PRINT) }
+    if n != 1 and n != 3 { return _no(s, _JKIND) }
+    if len(p) < 6 + n * 3 { return _no(s, _DAMAGED) }
+    if not _fits(s, get2b(p, 3), get2b(p, 1)) { return 0 }
+    c = bytes(n * 64)
+    s[_C] = c
+    s[_HM] = 1
+    s[_VM] = 1
+    for i in 0 .. n {
+        x = p[7 + i * 3]
+        y = x & 15
+        x = x >> 4
+        if x < 1 or y < 1 or x > 4 or y > 4 or p[8 + i * 3] > 3 { return _no(s, _DAMAGED) }
+        if n == 1 { x = 1 y = 1 }
+        set4(c, i * 64, p[6 + i * 3])
+        set4(c, i * 64 + 4, x)
+        set4(c, i * 64 + 8, y)
+        set4(c, i * 64 + 12, p[8 + i * 3])
+        s[_HM] = _larger(s[_HM], x)
+        s[_VM] = _larger(s[_VM], y)
+    }
+    s[_N] = n
+    s[_MX] = _over(s[_W], s[_HM] * 8)
+    s[_MY] = _over(s[_H], s[_VM] * 8)
+    return _frame_rooms(s, c, size)
+}
+fn _over(a, b) { return (a + b - 1) / b }
+# How large each colour is, and memory for it
+fn _frame_rooms(s, c, size) {
+    at = 0
+    row = 0
+    for i in 0 .. s[_N] {
+        k = i * 64
+        x = get4(c, k + 4)
+        y = get4(c, k + 8)
+        # one point for two of another colour, or for three, but not two for three
+        if s[_HM] % x != 0 or s[_VM] % y != 0 { return _no(s, _JKIND) }
+        set4(c, k + 28, _over(s[_W] * x, s[_HM]))
+        set4(c, k + 32, _over(s[_H] * y, s[_VM]))
+        set4(c, k + 16, _over(get4(c, k + 28), 8))
+        set4(c, k + 20, _over(get4(c, k + 32), 8))
+        set4(c, k + 24, s[_MX] * x)
+        set4(c, k + 36, at)
+        if s[_ROUNDS] { at += s[_MX] * x * y * s[_MY] } else { at += s[_MX] * x * y }
+        row += s[_MX] * x * y
+    }
+    # each block takes at least one bit, or two if it is not progressive
+    if row * s[_MY] / 8 * (2 - s[_ROUNDS]) > size { return _no(s, _ENDS) }
+    s[_PLANES] = list(3)
+    s[_OWN] = list(3)
+    for i in 0 .. s[_N] {
+        k = i * 64
+        s[_PLANES][i] = bytes(get4(c, k + 24) * 8 * get4(c, k + 8) * s[_MY] * 8)
+        s[_OWN][i] = bytes(320)
+    }
+    s[_WAVES] = bytes(at * 128)
+    s[_PLAIN] = bytes(size + 16)
+    return 1
+}
+
+# A scan: blocks of one or more colours. Returns where it ends
+fn _scan(s, b, p, at) {
+    if s[_N] == 0 { _no(s, _DAMAGED) return at }
+    if not _scan_head(s, p) { return at }
+    j = s[_J]
+    n = p[0]
+    o = bytes(8)        # 0 the row, 4 how many units may come before the next mark
+    set4(o, 4, s[_EVERY])
+    at = _piece(s, b, at)
+    c = get4(j, 128 + 12)
+    rows = s[_MY]
+    wide = s[_MX]
+    if n == 1 { rows = get4(s[_C], c * 64 + 20) wide = get4(s[_C], c * 64 + 16) }
+    while get4(o, 0) < rows and s[_BAD] == 0 {
+        _plan(s, p, get4(o, 0))
+        x = 0
+        while x < wide and s[_BAD] == 0 {
+            k = wide - x
+            if s[_EVERY] {
+                if get4(o, 4) == 0 { at = _piece(s, b, _mark(s, b, at)) set4(o, 4, s[_EVERY]) }
+                k = _smaller(k, get4(o, 4))
+                set4(o, 4, get4(o, 4) - k)
+            }
+            if s[_BAD] == 0 { _units(s, x, k) }
+            x += k
+        }
+        if not s[_ROUNDS] and s[_BAD] == 0 { _points_of_row(s, p, get4(o, 0)) }
+        set4(o, 0, get4(o, 0) + 1)
+    }
+    return at
+}
+# What the head of a scan says, for the kernels
+fn _scan_head(s, p) {
+    n = 0
+    if len(p) > 0 { n = p[0] }
+    if n < 1 or n > s[_N] or len(p) < 4 + n * 2 { return _no(s, _DAMAGED) }
+    j = s[_J]
+    a = p[1 + n * 2]
+    e = p[2 + n * 2]
+    high = p[3 + n * 2] >> 4
+    low = p[3 + n * 2] & 15
+    blocks = 0
+    if s[_ROUNDS] {
+        if a > e or e > 63 or a == 0 and e > 0 or a > 0 and n > 1 or low > 13 { return _no(s, _DAMAGED) }
+        if high != 0 and high != low + 1 { return _no(s, _DAMAGED) }
+        k = 1 + (a > 0) * 2 + (high > 0)
+    } else { a = 0 e = 63 low = 0 k = 0 }
+    set4(j, 20, a)
+    set4(j, 24, e)
+    set4(j, 28, low)
+    set4(j, 44, k)
+    for i in 0 .. n {
+        k = _named(s, p[1 + i * 2])
+        if k < 0 or p[2 + i * 2] & 0xcc { return _no(s, _DAMAGED) }
+        for l in 0 .. i { if get4(j, 140 + l * 16) == k { return _no(s, _DAMAGED) } }
+        set4(j, 128 + i * 16, (p[2 + i * 2] >> 4) * 1024)
+        set4(j, 132 + i * 16, 4096 + (p[2 + i * 2] & 15) * 1024)
+        set4(j, 140 + i * 16, k)
+        _own(s, k)
+        k = k * 64
+        blocks += get4(s[_C], k + 4) * get4(s[_C], k + 8)
+    }
+    set4(j, 36, get4(j, 132))
+    if n > 1 and blocks > 10 { return _no(s, _DAMAGED) }
+    # a small file can ask for any number of rounds over a large picture
+    s[_WORK] = s[_WORK] + s[_MX] * s[_MY] * blocks * (e - a + 2)
+    if s[_WORK] > 1500000000 { return _no(s, _LARGE) }
+    return 1
+}
+fn _named(s, k) { for i in 0 .. s[_N] { if get4(s[_C], i * 64) == k { return i } } return -1 }
+# The factors that are there when the first scan of a colour begins
+fn _own(s, i) {
+    c = s[_C]
+    if get4(c, i * 64 + 40) { return 0 }
+    set4(c, i * 64 + 40, 1)
+    t = get4(c, i * 64 + 12) * 256
+    paste(s[_OWN][i], 0, s[_TABLES][t : t + 256])
+    set4(s[_OWN][i], 256, get4(c, i * 64 + 24) * 8)
+}
+# Which blocks belong to a unit, for a row
+fn _plan(s, p, row) {
+    j = s[_J]
+    u = 0
+    if not s[_ROUNDS] { row = 0 }
+    for i in 0 .. p[0] { u = _plan_colour(j, s[_C][get4(j, 140 + i * 16) * 64 : (get4(j, 140 + i * 16) + 1) * 64], row, u | i << 8 | (p[0] == 1) << 16) }
+    set4(j, 60, u)
+}
+# The blocks of one colour. how: how many blocks there were before | the number of the colour in the scan << 8 | whether it is alone << 16
+fn _plan_colour(j, c, row, how) {
+    w = get4(c, 4)
+    h = get4(c, 8)
+    if how >> 16 { w = 1 h = 1 }
+    u = how & 255
+    for y in 0 .. h {
+        at = get4(c, 36) + (row * h + y) * get4(c, 24)
+        for x in 0 .. w {
+            set4(j, 256 + u * 16, at + x)
+            set4(j, 260 + u * 16, w)
+            set4(j, 264 + u * 16, how >> 8 & 255)
+            u += 1
+        }
+    }
+    return u
+}
+# k units from unit x of the row on
+fn _units(s, x, k) {
+    j = s[_J]
+    n = k * get4(j, 60)
+    set4(j, 52, 0)
+    set4(j, 56, x)
+    set4(j, 48, n)
+    set4(j, 0, 0)
+    at = s[_USED]
+    # a block takes less than 256 bytes
+    b = s[_PLAIN][at : _smaller(at + n * 256 + 64, s[_PLAINN])]
+    how = get4(j, 44)
+    if how < 3 { r = host(5, "mc_j_units", j, b, s[_WAVES]) } else {
+        c = s[_WAVES][(get4(j, 256) + x) * 128 : (get4(j, 256) + x + k) * 128]
+        if how == 3 { r = host(5, "mc_j_waves", j, b, c) } else { r = host(5, "mc_j_waves2", j, b, c) }
+    }
+    s[_USED] = at + get4(j, 0)
+    if r == 2 { return _no(s, _DAMAGED) }
+    if r { return _no(s, _ENDS) }
+}
+# The bytes from `at` up to the next mark. Returns where that is. Everything begins anew
+fn _piece(s, b, at) {
+    j = s[_J]
+    n = 0
+    t = bytes(16)
+    while at < len(b) {
+        p = b[at : _smaller(at + 65536, len(b))]
+        host(5, "mc_j_plain", s[_PLAIN][n : len(s[_PLAIN])], p, t)
+        n += get8(t, 8)
+        at += get8(t, 0)
+        # a mark, or 0xff as the last byte of a part
+        if get8(t, 0) < len(p) - 1 or len(p) == 1 { break }
+    }
+    s[_PLAINN] = n
+    s[_USED] = 0
+    set8(j, 0, 0)
+    set8(j, 8, 0)
+    set4(j, 16, 0)
+    for i in 0 .. 4 { set4(j, 136 + i * 16, 0) }
+    return at
+}
+# Behind the mark that has to come now
+fn _mark(s, b, at) {
+    while at < len(b) { if b[at] != 0xff { break } at += 1 }
+    if at >= len(b) { _no(s, _ENDS) return at }
+    if b[at] < 0xd0 or b[at] > 0xd7 { _no(s, _DAMAGED) }
+    return at + 1
+}
+# Waves become points: the blocks of a scan in one row of units, and then the waves are empty again
+fn _points_of_row(s, p, row) {
+    j = s[_J]
+    for i in 0 .. p[0] {
+        c = get4(j, 140 + i * 16)
+        h = get4(s[_C], c * 64 + 8)
+        if p[0] == 1 { h = 1 }
+        for y in 0 .. h { _block_row(s, c, row * h + y, y) }
+    }
+    if kind(s[_ZERO]) == 0 { s[_ZERO] = bytes(len(s[_WAVES])) }
+    paste(s[_WAVES], 0, s[_ZERO])
+}
+# Row y of the blocks of colour i, which is row `from` of its waves
+fn _block_row(s, i, y, from) {
+    c = s[_C]
+    n = get4(c, i * 64 + 24)
+    from = get4(c, i * 64 + 36) + from * n
+    host(5, "mc_j_points", s[_PLANES][i][y * n * 64 : (y + 1) * n * 64], s[_WAVES][from * 128 : (from + n) * 128], s[_OWN][i])
+}
+
+# From the planes to points
+fn _colours(s) {
+    w = s[_W]
+    # wide enough for whole units: 4 times 2 points more
+    m = w + 16
+    c = bytes(m * 2)
+    if s[_N] == 1 { for i in 0 .. len(c) { c[i] = 128 } }
+    l = bytes(m)
+    three = s[_SPACE] == 2
+    if s[_SPACE] == 0 and s[_N] == 3 { three = get4(s[_C], 0) == 'R' and get4(s[_C], 64) == 'G' and get4(s[_C], 128) == 'B' }
+    for y in 0 .. s[_H] {
+        _wide_row(s, 0, y, l)
+        if s[_N] == 3 { _wide_row(s, 1, y, c[0 : m]) _wide_row(s, 2, y, c[m : m * 2]) }
+        if three { host(5, "mc_j_three", _row(s, y), l, c) } else { host(5, "mc_j_rgb", _row(s, y), l, c) }
+    }
+}
+fn _plane_row(s, i, y) {
+    n = get4(s[_C], i * 64 + 24) * 8
+    return s[_PLANES][i][y * n : y * n + get4(s[_C], i * 64 + 28)]
+}
+# Row y of the picture for colour i, into o
+fn _wide_row(s, i, y, o) {
+    a = s[_HM] / get4(s[_C], i * 64 + 4)
+    d = s[_VM] / get4(s[_C], i * 64 + 8)
+    near = _plane_row(s, i, y / d)
+    if a == 1 and d == 1 { paste(o, 0, near) return 0 }
+    if d == 2 and (a == 1 or a == 2 and len(near) > 2) {
+        # the row on the other side, or the same one at the edge
+        k = y / 2 - 1 + (y & 1) * 2
+        if k < 0 { k = 0 }
+        if k >= get4(s[_C], i * 64 + 32) { k = y / 2 }
+        far = _plane_row(s, i, k)
+        if a == 2 { host(5, "mc_j_twice2", o, near, far) } else { o[0] = 1 + (y & 1) host(5, "mc_j_between", o, near, far) }
+        return 0
+    }
+    if a == 2 and d == 1 and len(near) > 2 { host(5, "mc_j_twice", o, near) return 0 }
+    host(5, "mc_j_repeat", o, near, a)
+}
+
+# How the camera was held (EXIF, 0x112): 1 to 8, 1 if it says nothing
+fn _held(p) {
+    if len(p) < 20 { return 1 }
+    if get4b(p, 0) != 0x45786966 or get2(p, 4) != 0 { return 1 }
+    t = p[6 : len(p)]
+    big = t[0] == 'M'
+    at = _n4(t, 4, big)
+    if at + 2 > len(t) { return 1 }
+    n = _n2(t, at, big)
+    at += 2
+    for i in 0 .. n {
+        if at + 12 > len(t) { return 1 }
+        if _n2(t, at, big) == 0x112 { n = _n2(t, at + 8, big) if n < 1 or n > 8 { n = 1 } return n }
+        at += 12
+    }
+    return 1
+}
+fn _n2(t, i, big) { if big { return get2b(t, i) } return get2(t, i) }
+fn _n4(t, i, big) { if big { return get4b(t, i) } return get4(t, i) }
+# Turns the picture the way it was seen. Each point (x, y) of the result was number from + x * a + y * b
+fn _turned(s) {
+    k = s[_TURN] - 1
+    w = s[_W]
+    h = s[_H]
+    p = s[_P]
+    # 0 as it is, 1 mirrored, 2 half a turn, 3 upside down, 4 to 7: rows become columns
+    data_ = list(3)
+    if k == 1 { data_[0] = w - 1 data_[1] = -1 data_[2] = w }
+    if k == 2 { data_[0] = w * h - 1 data_[1] = -1 data_[2] = -w }
+    if k == 3 { data_[0] = w * (h - 1) data_[1] = 1 data_[2] = -w }
+    if k == 4 { data_[0] = 0 data_[1] = w data_[2] = 1 }
+    if k == 5 { data_[0] = w * (h - 1) data_[1] = -w data_[2] = 1 }
+    if k == 6 { data_[0] = w * h - 1 data_[1] = -w data_[2] = -1 }
+    if k == 7 { data_[0] = w - 1 data_[1] = w data_[2] = -1 }
+    if k > 3 { s[_W] = h s[_H] = w }
+    _room(s)
+    for y in 0 .. s[_H] { _turned_row(p, _row(s, y), data_[0] + y * data_[2], data_[1]) }
+}
+fn _turned_row(p, o, from, a) { for x in 0 .. len(o) / 4 { set4(o, x * 4, get4(p, from * 4)) from += a } }
+
+# ---- The size, without reading the rest
+fn mc_read_size(b) {
+    if len(b) < 14 { return 0 }
+    k = get4b(b, 0)
+    if k == 0x89504e47 { if len(b) < 33 { return 0 } return _allowed(get4b(b, 16), get4b(b, 20)) }
+    if k >> 8 == 0xffd8ff { return _jpeg_size(b) }
+    if k >> 16 == 0x424d {
+        if len(b) < 26 { return 0 }
+        if get4(b, 14) == 12 { return _allowed(get2(b, 18), get2(b, 20)) }
+        h = signed(get4(b, 22), 32)
+        if h < 0 { h = -h }
+        return _allowed(signed(get4(b, 18), 32), h)
+    }
+    if k >> 16 == 0x5035 or k >> 16 == 0x5036 {
+        at = _word(b, 2)
+        w = _digits(b, at)
+        while at < len(b) { if b[at] < '0' or b[at] > '9' { break } at += 1 }
+        return _allowed(w, _digits(b, _word(b, at)))
+    }
+    if k == 0x47494638 { return _gif_size(b) }
+    return 0
+}
+fn _digits(b, at) { v = 0 while at < len(b) { c = b[at] - '0' if c < 0 or c > 9 or v > 99999 { break } v = v * 10 + c at += 1 } return v }
+fn _allowed(w, h) {
+    if w < 1 or h < 1 or w > MC_SIDE or h > MC_SIDE { return 0 }
+    if w * h > MC_POINTS { return 0 }
+    return w | h << 32
+}
+fn _jpeg_size(b) {
+    at = _jpeg_next(b, 2)
+    turn = 1
+    while at > 0 {
+        k = b[at]
+        n = get2b(b, at + 1)
+        if k == 0xda or at + 1 + n > len(b) or n < 2 { return 0 }
+        if k == 0xe1 { turn = _held(b[at + 3 : at + 1 + n]) }
+        if k > 0xbf and k < 0xc3 {
+            if n < 8 { return 0 }
+            if turn > 4 { return _allowed(get2b(b, at + 4), get2b(b, at + 6)) }
+            return _allowed(get2b(b, at + 6), get2b(b, at + 4))
+        }
+        at = _jpeg_next(b, at + 1 + n)
+    }
+    return 0
+}
+# Where the next mark with a length stands, behind its 0xff. 0 if there is none
+fn _jpeg_next(b, at) {
+    loop {
+        while at < len(b) { if b[at] == 0xff { break } at += 1 }
+        while at < len(b) { if b[at] != 0xff { break } at += 1 }
+        if at + 3 > len(b) { return 0 }
+        k = b[at]
+        if k == 0xd9 { return 0 }
+        if not (k == 0 or k == 1 or k > 0xcf and k < 0xd9) { return at }
+        at += 1
+    }
+}
+# Where the next picture in it begins, or 0
+fn _gif_next(b, at) {
+    while at < len(b) {
+        if b[at] == 0x2c { if at + 11 > len(b) { return 0 } return at }
+        if b[at] != 0x21 { return 0 }
+        at = _gif_skip(b, at + 2)
+    }
+    return 0
+}
+fn _gif_first(b) { at = 13 if b[10] & 128 { at += 3 << (b[10] & 7) + 1 } return _gif_next(b, at) }
+fn _gif_size(b) {
+    at = _gif_first(b)
+    if at == 0 { return 0 }
+    return _allowed(_larger(get2(b, 6), get2(b, at + 1) + get2(b, at + 5)), _larger(get2(b, 8), get2(b, at + 3) + get2(b, at + 7)))
+}
+
+# ---- What is lost
+const _DEEP = 1
+const _PROFILE = 2
+const _GAMMA = 4
+const _ONLY = 8
+data _LOST = "16 bits for each colour became 8\0its colour profile is not looked at\0its own brightness curve (gamma) is not looked at\0only the first of its pictures was read\0"
+fn mc_read_lost(b) {
+    k = 0
+    if len(b) > 13 { k = get4b(b, 0) }
+    v = 0
+    if k == 0x89504e47 and len(b) > 33 { v = _png_lost(b) }
+    if k >> 8 == 0xffd8ff { v = _jpeg_lost(b) }
+    if k >> 16 == 0x5035 or k >> 16 == 0x5036 {
+        at = 2
+        for i in 0 .. 2 { at = _word(b, at) while at < len(b) { if b[at] < '0' or b[at] > '9' { break } at += 1 } }
+        v = _digits(b, _word(b, at)) > 255
+    }
+    if k == 0x47494638 {
+        at = _gif_first(b)
+        if at { n = 0 if b[at + 9] & 128 { n = 3 << (b[at + 9] & 7) + 1 } if _gif_next(b, _gif_skip(b, at + 11 + n)) { v = _ONLY } }
+    }
+    o = ""
+    at = 0
+    for i in 0 .. 4 {
+        e = find(_LOST, 0, at)
+        if v >> i & 1 { if len(o) { o = join(o, ", ", _LOST[at : e]) } else { o = _LOST[at : e] } }
+        at = e + 1
+    }
+    return o
+}
+fn _png_lost(b) {
+    v = b[24] == 16
+    at = 8
+    known = 0
+    while at + 12 <= len(b) {
+        n = get4b(b, at)
+        k = get4b(b, at + 4)
+        if n > len(b) - at - 12 or k == 0x49444154 { break }
+        if k == 0x73524742 { known = 1 }
+        if k == 0x69434350 { if not _png_srgb(b[at + 8 : at + 8 + n]) { v = v | _PROFILE } known = 1 }
+        if k == 0x67414d41 and n == 4 { if get4b(b, at + 8) != 45455 { v = v | _GAMMA } }
+        # an animation
+        if k == 0x6163544c { v = v | _ONLY }
+        at += 12 + n
+    }
+    # the name of a colour space counts more than the curve alone
+    if known { v = v & 0xffff ^ v & _GAMMA }
+    return v
+}
+# Is the packed profile the one of sRGB?
+fn _png_srgb(p) {
+    at = find(p, 0, 0)
+    if _says_srgb(p[0 : at]) { return 1 }
+    if at + 4 > len(p) { return 0 }
+    o = bytes(65536)
+    z = mc_unpacker()
+    mc_unpack(z, p[at + 4 : len(p)], o)
+    return _says_srgb(o[0 : mc_unpacked_to(z)])
+}
+# The name as plain text, or with two bytes for each letter
+fn _says_srgb(p) {
+    at = find(p, 's', 0)
+    while at + 4 <= len(p) {
+        if get4(p, at) == 0x42475273 { return 1 }
+        if at + 7 <= len(p) { if get4(p, at) == 0x00520073 and get2(p, at + 4) == 0x0047 and p[at + 6] == 'B' { return 1 } }
+        at = find(p, 's', at + 1)
+    }
+    return 0
+}
+fn _jpeg_lost(b) {
+    at = _jpeg_next(b, 2)
+    while at > 0 {
+        n = get2b(b, at + 1)
+        if b[at] == 0xda or at + 1 + n > len(b) or n < 2 { return 0 }
+        # ICC_
+        if b[at] == 0xe2 and n > 16 { if get4b(b, at + 3) == 0x4943435f { return _PROFILE * _not(_says_srgb(b[at + 17 : at + 1 + n])) } }
+        at = _jpeg_next(b, at + 1 + n)
+    }
+    return 0
+}
+fn _not(x) { return x == 0 }
