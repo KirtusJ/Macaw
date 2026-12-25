@@ -2418,3 +2418,324 @@ fn mc_j_units(j: write u32[10240], b: read u8[n], n, c: write i16[m], m) -> u64
     return r
   link good
     return 0
+
+# ---- Packing (RFC 1951). d is all that lasts from call to call:
+# 0 the next byte, 1 how many pieces there are, 2 and 3 bits that wait, 4 how many, 5 the first byte that is not in the tables yet, 8 how many places are tried,
+# 9 how long is long enough, 10 whether the input ends here, 11 how long is so long that the next place is not tried.
+# 64: how often each letter came, 352: each distance. 384: codes of the letters: bits | how many << 16, 672: of the distances.
+# 704: for each length, less 3, its letter, less 257 | how many bits more << 8 | the shortest of it, less 3, << 16. 960: the same for distances, less 1: up to
+# 255 each has a place, and behind them there is one for every 128. 1536: for each beginning of 4 bytes the last place where it was, and 1 more. 31536: for each place the one before with the same beginning
+# A piece: a byte, or 1 << 31 | length << 16 | distance - 1
+
+# Bytes up to `to` come into the tables
+fn mc_lz_put(d: write u32[64304], b: read u8[n], n, to)
+    i: u64 = d[5]
+    if to > n -> done
+    x = to
+    if n < 4 -> skip
+    e = n - 3
+    to = to if to < e else e
+  link more
+    if i >= to -> last
+    q: u32[] = b + i
+    y: u64 = q[0]
+    y *= 2654435761
+    y &= 0xffffffff
+    y *= 30000
+    y = y >> 32
+    y &= 32767
+    z: u32 = d[y + 1536]
+    i += 1
+    d[y + 1536] = i
+    y = i - 1
+    y &= 32767
+    d[y + 31536] = z
+    -> more
+  link last
+  link skip
+    d[5] = x
+  link done
+    return
+
+# The longest repetition for the bytes at i that is longer than `have` (at least 3): length << 16 | distance - 1. 0 if there is none
+fn mc_lz_find(d: read u32[64304], b: read u8[n], n, i, have) -> u64
+    best = 0
+    if i >= n -> none
+    x = i + 4
+    if x > n -> none
+    if have < 3 -> none
+    if have > 300 -> none
+    q: u32[] = b + i
+    y: u64 = q[0]
+    y *= 2654435761
+    y &= 0xffffffff
+    y *= 30000
+    y = y >> 32
+    y &= 32767
+    c: u64 = d[y + 1536]
+    left: u64 = d[8]
+    # end: behind the longest one
+    end = i + 258
+    end = end if end < n else n
+  link more
+    if left == 0 -> none
+    left -= 1
+    if c == 0 -> none
+    if c > i -> none
+    c -= 1
+    x = i - c
+    if x > 32768 -> none
+    # the last 4 bytes that would make it longer
+    x = i + have
+    if x >= end -> none
+    x -= 3
+    q = b + x
+    y: u64 = q[0]
+    x = c + have
+    if x >= end -> none
+    x -= 3
+    q = b + x
+    x = q[0]
+    if x != y -> next
+    k = 0
+  link eight
+    x = i + k
+    y = x + 8
+    if y > end -> each
+    p: u64[] = b + x
+    x = p[0]
+    y = c + k
+    p = b + y
+    y = p[0]
+    x ^= y
+    if x != 0 -> differs
+    k += 8
+    -> eight
+  link differs
+    x = first x
+    x = x >> 3
+    k += x
+    -> known
+  link each
+    x = i + k
+    if x >= end -> known
+    x = b[x]
+    y = c + k
+    if y >= end -> known
+    y = b[y]
+    if x != y -> known
+    k += 1
+    -> each
+  link known
+    if k <= have -> next
+    if k > 258 -> none
+    have = k
+    best = k << 16
+    x = i - c
+    x -= 1
+    best |= x
+    x = d[9]
+    if k >= x -> none
+  link next
+    x = c & 32767
+    c = d[x + 31536]
+    -> more
+  link none
+    return best
+
+# One more piece
+fn mc_lz_say(d: write u32[64304], t: write u32[32768], x)
+    i: u64 = d[1]
+    if i >= 32768 -> done
+    t[i] = x
+    i += 1
+    d[1] = i
+    if x > 0xffff -> pair
+    x &= 255
+    z: u32 = d[x + 64]
+    z += 1
+    d[x + 64] = z
+    return
+  link pair
+    y = x >> 16
+    y -= 3
+    y &= 255
+    y: u64 = d[y + 704]
+    y &= 31
+    z = d[y + 321]
+    z += 1
+    d[y + 321] = z
+    y = x & 32767
+    if y < 256 -> near
+    y = y >> 7
+    y += 256
+  link near
+    if y > 511 -> done
+    y = d[y + 960]
+    y &= 31
+    z = d[y + 352]
+    z += 1
+    d[y + 352] = z
+  link done
+    return
+
+# Bytes become pieces. 0: all bytes are used, or all but the last 262 if more will come. 1: there is no room for more pieces
+fn mc_lz(d: write u32[64304], b: read u8[n], n, t: write u32[32768]) -> u64
+    keep d2 = d
+    keep b2 = b
+    keep n2 = n
+    keep t2 = t
+    keep i: u64 = d2[0]
+  link more
+    if i >= n2 -> done
+    x: u64 = d2[1]
+    if x > 32000 -> full
+    x = i + 262
+    if x <= n2 -> go
+    x = d2[10]
+    if x == 0 -> done
+  link go
+    keep m = mc_lz_find(d2, b2, n2, i, 3)
+    x = i + 1
+    mc_lz_put(d2, b2, n2, x)
+    if m != 0 -> found
+    if i >= n2 -> done
+    x = b2[i]
+    mc_lz_say(d2, t2, x)
+    i += 1
+    -> more
+  link found
+    # is there a longer one at the next byte?
+    x = m >> 16
+    y: u64 = d2[11]
+    if x >= y -> take
+    y = i + 1
+    x = mc_lz_find(d2, b2, n2, y, x)
+    if x == 0 -> take
+    m = x
+    if i >= n2 -> done
+    x = b2[i]
+    mc_lz_say(d2, t2, x)
+    i += 1
+    x = i + 1
+    mc_lz_put(d2, b2, n2, x)
+    x = d2[1]
+    if x < 32700 -> found
+  link take
+    x = 1 << 31
+    x |= m
+    mc_lz_say(d2, t2, x)
+    x = m >> 16
+    x &= 511
+    if x == 0 -> done
+    i += x
+    mc_lz_put(d2, b2, n2, i)
+    -> more
+  link full
+    d2[0] = i
+    return 1
+  link done
+    d2[0] = i
+    return 0
+
+# The window moves on: all places become smaller by k
+fn mc_lz_slide(d: write u32[64304], k)
+    k2: u32 = k
+    i = 1536
+  link more
+    x: u32 = d[i]
+    y: u32 = x - k2
+    y = y if x > k2 else 0
+    d[i] = y
+    i += 1
+    if i < 64304 -> more
+    return
+
+# The codes of the pieces, into o. How many elements that were
+fn mc_lz_write(d: write u32[64304], t: read u32[32768], o: write u32[n], n) -> u64
+    v: u64 = d[2]
+    c: u64 = d[4]
+    c &= 31
+    i = 0
+    at = 0
+  link more
+    x: u64 = d[1]
+    if i >= x -> done
+    if i >= 32768 -> done
+    # up to 48 bits come now
+    x = at + 1
+    if at >= n -> done
+    if x >= n -> done
+    x = t[i]
+    i += 1
+    if x > 0xffff -> pair
+    x &= 255
+    e: u64 = d[x + 384]
+    y = e & 0xffff
+    y = y << c
+    v |= y
+    e = e >> 16
+    c += e
+    -> room
+  link pair
+    y = x >> 16
+    y &= 0x1ff
+    y -= 3
+    k = y & 255
+    k = d[k + 704]
+    e = k & 31
+    e = d[e + 641]
+    f = e & 0xffff
+    f = f << c
+    v |= f
+    e = e >> 16
+    c += e
+    # how much longer than the shortest of its letter
+    e = k >> 16
+    y -= e
+    y = y << c
+    v |= y
+    k = k >> 8
+    k &= 31
+    c += k
+    if c < 32 -> far
+    if at >= n -> done
+    o[at] = v
+    v = v >> 32
+    c -= 32
+    at += 1
+  link far
+    x &= 32767
+    y = x
+    if y < 256 -> near
+    y = y >> 7
+    y += 256
+  link near
+    if y > 511 -> done
+    k = d[y + 960]
+    e = k & 31
+    e = d[e + 672]
+    f = e & 0xffff
+    f = f << c
+    v |= f
+    e = e >> 16
+    c += e
+    y = k >> 16
+    x -= y
+    x = x << c
+    v |= x
+    k = k >> 8
+    k &= 31
+    c += k
+  link room
+    if c < 32 -> more
+    if at >= n -> done
+    o[at] = v
+    v = v >> 32
+    c -= 32
+    at += 1
+    -> more
+  link done
+    d[2] = v
+    d[4] = c
+    return at
