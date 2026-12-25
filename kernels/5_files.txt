@@ -2739,3 +2739,333 @@ fn mc_lz_write(d: write u32[64304], t: read u32[32768], o: write u32[n], n) -> u
     d[2] = v
     d[4] = c
     return at
+
+# ---- Writing rows of PNG. A row to be filtered has 16 zeros in front, and at least 16 behind it
+
+# Red, green, blue, or with the opacity behind them. What is clear loses its colour, so that nobody finds in the file what was erased.
+# d has to be 4 bytes longer than the result
+fn mc_to_rgb(d: write u8[n], n, s: read u32[m], m)
+    i = 0
+    k = 0
+  link more
+    if i >= m -> done
+    if k >= n -> done
+    e = k + 4
+    if e > n -> done
+    x: u32 = s[i]
+    x = swap x
+    x = x >> 8
+    q: u32[] = d + k
+    q[0] = x
+    k += 3
+    i += 1
+    -> more
+  link done
+    return
+fn mc_to_rgba(d: write u8[n], n, s: read u32[m], m)
+    i = 0
+    k = 0
+  link more
+    if i >= m -> done
+    if k >= n -> done
+    e = k + 4
+    if e > n -> done
+    x: u32 = s[i]
+    y: u32 = x >> 24
+    x = 0 if y == 0 else x
+    x = rotate x 24
+    x = swap x
+    q: u32[] = d + k
+    q[0] = x
+    k += 4
+    i += 1
+    -> more
+  link done
+    return
+
+# Is the opacity of all points 255?
+fn mc_solid(s: read u32[m], m) -> u64
+    x: u32 = 0xffffffff
+    i = 0
+  link more
+    if i >= m -> done
+    y: u32 = s[i]
+    x &= y
+    i += 1
+    -> more
+  link done
+    x = x >> 24
+    z: u64 = 1 if x == 255 else 0
+    return z
+
+# The sum of what is in d, where 255 counts as -1 and so on, without its first byte
+fn mc_weight(d: read u8[n], n) -> u64
+    x = 128
+    h: u8x16 = splat x
+    i = 1
+    s = 0
+  link more
+    if i >= n -> done
+    e = i + 16
+    if e > n -> done
+    v: u8x16 = d[i]
+    m: u8x16 = v & h
+    m = m == h
+    v = v ^ m
+    v = v - m
+    x = total v
+    s += x
+    i = e
+    -> more
+  link done
+    return s
+
+# A row less what stands around it, behind the first byte of d, which says how many bytes a point has. r: the row, u: the row above, both of the same length.
+# Whole pieces of 16 are done, so what is behind the row in d means nothing. Each returns how large the differences are together
+fn mc_less_none(d: write u8[n], n, r: read u8[m], m) -> u64
+    i = 0
+  link more
+    x = i + 32
+    if x > m -> done
+    e = i + 17
+    if e > n -> done
+    v: u8x16 = r[i + 16]
+    d[i + 1] = v
+    i += 16
+    -> more
+  link done
+    x = mc_weight(d, n)
+    return x
+fn mc_less_left(d: write u8[n], n, r: read u8[m], m) -> u64
+    if n == 0 -> done
+    p: u64 = d[0]
+    p &= 15
+    p = 16 - p
+    if m < 16 -> done
+    l: u8[] = r + p
+    i = 0
+  link more
+    x = i + 32
+    if x > m -> done
+    e = i + 17
+    if e > n -> done
+    v: u8x16 = r[i + 16]
+    w: u8x16 = l[i]
+    v = v - w
+    d[i + 1] = v
+    i += 16
+    -> more
+  link done
+    x = mc_weight(d, n)
+    return x
+fn mc_less_up(d: write u8[n], n, r: read u8[m], m, u: read u8[k], k) -> u64
+    i = 0
+  link more
+    x = i + 32
+    if x > m -> done
+    if x > k -> done
+    e = i + 17
+    if e > n -> done
+    v: u8x16 = r[i + 16]
+    w: u8x16 = u[i + 16]
+    v = v - w
+    d[i + 1] = v
+    i += 16
+    -> more
+  link done
+    x = mc_weight(d, n)
+    return x
+
+# x less half of a and b, in each of the 8 bytes
+fn mc_half_one(x, a, b) -> u64
+    t = a ^ b
+    y = 0xfefefefefefefefe
+    t &= y
+    t = t >> 1
+    a &= b
+    t += a
+    h = 0x8080808080808080
+    y = x | h
+    z = t | h
+    z ^= h
+    y -= z
+    x ^= t
+    z = 0xffffffffffffffff
+    x ^= z
+    x &= h
+    y ^= x
+    return y
+fn mc_half_row(d: write u8[n], n, r: read u8[m], m, u: read u8[m], p) needs m >= 24
+    keep d2 = d
+    keep r2 = r
+    keep u2 = u
+    p &= 15
+    p = 16 - p
+    keep l: u8[] = r + p
+    keep e = m - 24
+    keep i = 0
+    if n < m -> done
+  link more
+    if i > e -> done
+    x = i + 16
+    q: u64[] = r2 + x
+    y = q[0]
+    q = u2 + x
+    b = q[0]
+    q = l + i
+    a = q[0]
+    y = mc_half_one(y, a, b)
+    x = i + 1
+    q = d2 + x
+    q[0] = y
+    i += 8
+    -> more
+  link done
+    return
+fn mc_less_half(d: write u8[n], n, r: read u8[m], m, u: read u8[k], k) -> u64
+    keep d2 = d
+    keep n2 = n
+    if m < 24 -> done
+    if k < m -> done
+    if n < m -> done
+    if n == 0 -> done
+    p: u64 = d[0]
+    mc_half_row(d, n, r, m, u, p)
+  link done
+    x = mc_weight(d2, n2)
+    return x
+
+# What Paeth guesses: the one of left, above, and left above that is nearest to left + above - left above
+fn mc_less_guess(d: write u8[n], n, r: read u8[m], m, u: read u8[k], k) -> u64
+    if n == 0 -> done
+    p: u64 = d[0]
+    p &= 15
+    p = 16 - p
+    if m < 16 -> done
+    if k < 16 -> done
+    l: u8[] = r + p
+    f: u8[] = u + p
+    x = 128
+    h: u8x16 = splat x
+    i = 0
+  link more
+    x = i + 32
+    if x > m -> done
+    if x > k -> done
+    e = i + 17
+    if e > n -> done
+    a: u8x16 = l[i]
+    b: u8x16 = u[i + 16]
+    c: u8x16 = f[i]
+    # y less z in each byte is the highest bit of w ^ ((y ^ z) & (w ^ y ^ h)) with w = y - z. bc: b < c, pa: how far they are apart
+    pa: u8x16 = b - c
+    t: u8x16 = pa ^ b
+    t = t ^ h
+    s: u8x16 = b ^ c
+    s = s & t
+    s = s ^ pa
+    s = s & h
+    bc: u8x16 = s == h
+    pa = pa ^ bc
+    pa = pa - bc
+    # the same for a and c
+    pb: u8x16 = a - c
+    t = pb ^ a
+    t = t ^ h
+    s = a ^ c
+    s = s & t
+    s = s ^ pb
+    s = s & h
+    s = s == h
+    pb = pb ^ s
+    pb = pb - s
+    # where one is less and the other is not, the guess is nearer to c than the sum of both
+    bc = bc ^ s
+    # pc: |pb - pa|, not: where it is not a
+    pc: u8x16 = pb - pa
+    t = pc ^ pb
+    t = t ^ h
+    s = pb ^ pa
+    s = s & t
+    s = s ^ pc
+    s = s & h
+    not: u8x16 = s == h
+    pc = pc ^ not
+    pc = pc - not
+    # pc < pa
+    w: u8x16 = pc - pa
+    t = w ^ pc
+    t = t ^ h
+    s = pc ^ pa
+    s = s & t
+    s = s ^ w
+    s = s & h
+    s = s == h
+    s = s & bc
+    not = not | s
+    # pc < pb
+    w = pc - pb
+    t = w ^ pc
+    t = t ^ h
+    s = pc ^ pb
+    s = s & t
+    s = s ^ w
+    s = s & h
+    s = s == h
+    s = s & bc
+    # c there, otherwise b, and a where it is not
+    c = c ^ b
+    c = c & s
+    b = b ^ c
+    b = b ^ a
+    b = b & not
+    a = a ^ b
+    v: u8x16 = r[i + 16]
+    v = v - a
+    d[i + 1] = v
+    i += 16
+    -> more
+  link done
+    x = mc_weight(d, n)
+    return x
+
+# Points on white, solid
+fn mc_on_white(d: write u32[n], n, s: read u32[m], m)
+    k = 0x00ff00ff
+    i = 0
+  link more
+    if i >= n -> done
+    if i >= m -> done
+    a: u64 = s[i]
+    t = a >> 24
+    if t == 255 -> put
+    u = 255 - t
+    u *= 255
+    # white where it is not: (colour * t + 255 * (255 - t)) / 255
+    x = a & k
+    x *= t
+    y = u << 16
+    x += y
+    x += u
+    x += 0x00800080
+    y = x >> 8
+    y &= k
+    x += y
+    x = x >> 8
+    x &= k
+    a = a >> 8
+    a &= 255
+    a *= t
+    a += u
+    a += 128
+    y = a >> 8
+    a += y
+    a &= 0xff00
+    a |= x
+    a |= 0xff000000
+  link put
+    d[i] = a
+    i += 1
+    -> more
+  link done
+    return

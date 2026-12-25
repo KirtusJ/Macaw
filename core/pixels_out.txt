@@ -1,0 +1,127 @@
+# Pictures as files: PNG, JPEG and BMP. Knows nothing about files or windows: points in, bytes out.
+#   p: the points, 0xAARRGGBB, 4 bytes each, w in a row, h rows
+#   mc_png(p, w, h, how)      how: bit 0: with opacity (without it, what is clear becomes white). From bit 8 on: how many points are on a metre, 0 if nobody knows
+#   mc_jpeg(p, w, h, q)       q: how good, 1 to 100. Points with opacity stand on white
+#   mc_bmp(p, w, h)           with opacity only if some point is not solid
+#   mc_solid_all(p)           whether each point is solid
+# What is clear loses its colour in every one of them: nobody finds in a file what was erased
+use packing
+
+fn mc_solid_all(p) { return host(5, "mc_solid", p) }
+
+# ---- PNG
+const _RAW = 0          # rows with their filters, and the last 32768 bytes before them
+const _FILL = 1
+const _NOW = 2          # this row and the last one. 16 zeros stand before each, and zeros behind it
+const _LAST = 3
+const _TRY = 4          # the row with the filter that is tried, and the best one so far
+const _BEST = 5
+const _PACK = 6
+const _ADLER = 7
+const _WAITS = 8        # the first byte that is not packed yet
+const _SUMMED = 9
+const _WHITE = 10       # a row on white, or nil if all is solid
+
+# A part of the file, whose n bytes are at at + 8 already. what: its name | n << 32. Returns where the next one begins
+fn _part(t, o, at, what) {
+    n = what >> 32
+    set4b(o, at, n)
+    set4b(o, at + 4, what & 0xffffffff)
+    set4b(o, at + 8 + n, mc_crc_of(t, o[at + 4 : at + 8 + n], 0))
+    return at + 12 + n
+}
+data _HEAD = 89 50 4e 47 0d 0a 1a 0a
+# White and the three colours of sRGB, for those who do not know its name
+data _COLOURS = 00 00 7a 26 00 00 80 84 00 00 fa 00 00 00 80 e8 00 00 75 30 00 00 ea 60 00 00 3a 98 00 00 17 70
+fn mc_png(p, w, h, how) {
+    n = 3 + (how & 1)
+    s = list(11)
+    if n == 3 { if not mc_solid_all(p) { s[_WHITE] = bytes(w * 4) } }
+    _png_rows(s, p, w | h << 32, n)
+    front = 106 + 10
+    if how >> 8 { front += 21 }
+    o = mc_pack_end(s[_PACK], front, 20)
+    t = mc_crc_new()
+    paste(o, 0, _HEAD)
+    set4b(o, 16, w)
+    set4b(o, 20, h)
+    o[24] = 8
+    o[25] = 2 + (n == 4) * 4
+    at = _part(t, o, 8, 0x49484452 | 13 << 32)
+    at = _part(t, o, at, 0x73524742 | 1 << 32)
+    set4b(o, at + 8, 45455)
+    at = _part(t, o, at, 0x67414d41 | 4 << 32)
+    paste(o, at + 8, _COLOURS)
+    at = _part(t, o, at, 0x6348524d | 32 << 32)
+    if how >> 8 {
+        set4b(o, at + 8, how >> 8)
+        set4b(o, at + 12, how >> 8)
+        o[at + 16] = 1
+        at = _part(t, o, at, 0x70485973 | 9 << 32)
+    }
+    o[at + 8] = 0x78
+    o[at + 9] = 0x9c
+    set4b(o, len(o) - 20, s[_ADLER])
+    at = _part(t, o, at, 0x49444154 | len(o) - 24 - at << 32)
+    _part(t, o, at, 0x49454e44)
+    return o
+}
+# Filters all rows and packs them. size: width | height << 32, n: bytes for each point
+fn _png_rows(s, p, size, n) {
+    w = size & 0xffffffff
+    # a row may take up to 4 bytes more while it is made
+    wide = (w * n + 19) / 16 * 16
+    s[_RAW] = bytes(MC_WINDOW + 262144 + w * n * 2)
+    s[_FILL] = 0
+    s[_WAITS] = 0
+    s[_SUMMED] = 0
+    s[_ADLER] = 1
+    s[_NOW] = bytes(16 + wide)
+    s[_LAST] = bytes(16 + wide)
+    s[_TRY] = bytes(1 + wide)
+    s[_BEST] = bytes(1 + wide)
+    s[_PACK] = mc_packer()
+    for y in 0 .. size >> 32 {
+        o = s[_NOW]
+        r = p[y * w * 4 : (y + 1) * w * 4]
+        if kind(s[_WHITE]) != 0 { host(5, "mc_on_white", s[_WHITE], r) r = s[_WHITE] }
+        if n == 4 { host(5, "mc_to_rgba", o[16 : 16 + wide], r) } else { host(5, "mc_to_rgb", o[16 : 16 + wide], r) }
+        _filtered(s, n)
+        if s[_FILL] + w * n + 1 > len(s[_RAW]) { _some_out(s, 0) }
+        paste(s[_RAW], s[_FILL], s[_BEST][0 : w * n + 1])
+        s[_FILL] = s[_FILL] + w * n + 1
+        s[_NOW] = s[_LAST]
+        s[_LAST] = o
+    }
+    _some_out(s, 1)
+}
+# The filter whose differences are smallest together: that is mostly the one that packs best
+fn _filtered(s, n) {
+    r = s[_NOW]
+    u = s[_LAST]
+    least = 1 << 60
+    for i in 0 .. 5 {
+        d = s[_TRY]
+        d[0] = n
+        if i == 0 { v = host(5, "mc_less_none", d, r) }
+        else if i == 1 { v = host(5, "mc_less_left", d, r) }
+        else if i == 2 { v = host(5, "mc_less_up", d, r, u) }
+        else if i == 3 { v = host(5, "mc_less_half", d, r, u) }
+        else { v = host(5, "mc_less_guess", d, r, u) }
+        if v < least { least = v d[0] = i s[_TRY] = s[_BEST] s[_BEST] = d }
+    }
+}
+# Packs what is there, and makes room for more
+fn _some_out(s, last) {
+    o = s[_RAW]
+    n = s[_FILL]
+    s[_ADLER] = host(5, "mc_adler", o[s[_SUMMED] : n], s[_ADLER])
+    k = mc_pack(s[_PACK], o[0 : n], last) - MC_WINDOW
+    if k > 0 {
+        paste(o, 0, o[k : n])
+        mc_pack_slide(s[_PACK], k)
+        n -= k
+    }
+    s[_FILL] = n
+    s[_SUMMED] = n
+}

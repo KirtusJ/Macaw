@@ -275,7 +275,7 @@ fn _list(d, o, s, q) {
 }
 fn _letters_out(z, o, l, m) {
     d = z[_D]
-    _codes_for(l[0 : 286], d[1536 : 2688])
+    _codes_for(l, d[1536 : 2688])
     _codes_for(m, d[2688 : 2816])
     at = get4(d, 24)
     set4(d, 24, at + host(5, "mc_lz_write", d, z[_T], o[at : len(o)]) * 4)
