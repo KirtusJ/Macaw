@@ -1,0 +1,4 @@
+layer pick Tower
+circle 440 330 5 #2a2f3d
+box 600 100 200 200 red
+say Now the tower has a window, too.

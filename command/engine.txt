@@ -1,6 +1,6 @@
 # macaw, the command: what the words mean. fonts: see mc_fonts, words: each with \0 behind it, the first is the name of the command
 fn mc_here_read(f) { return read(f) }
-fn mc_here_write(f, b) { return write(f, b) == 1 }
+fn mc_here_write(f, b) { r = write(f, b) return kind(r) == 1 and r == 1 }
 data MA_HELP = "macaw makes and changes pictures.\n\n  macaw FILE [=COMMAND ...] [OUT ...]\n\nFILE is a picture (.ora .png .jpg .bmp .gif .ppm) or a text full of commands (.macaw).\n=COMMAND is done to it, as in  macaw a.png \"=blur 4\" \"=size 50%\" b.jpg\nOUT is a file that is written, and its end says how: .ora keeps the layers.\nEverything happens in the order of the words, in this folder and below it.\n\n  macaw a.ora =info         what is in it\n  macaw = \"=new 64 64 none\" \"=circle 32 32 30 red\" dot.png\n  macaw commands            all commands on one page\n"
 fn main(fonts, words) {
     m = mc_begin_all(1400 << 20, 400 << 20)

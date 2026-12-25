@@ -1,0 +1,35 @@
+new 1200 800 #0f1b33
+layer name Sky
+ramp 0 0 0 800 straight #0a1230 #27407a #d9825b
+layer new Stars
+circle 140 90 2.5 #ffffff
+circle 320 150 2 #ffffffcc
+circle 520 60 3 #fff4c8
+circle 760 120 2 #ffffff
+circle 1010 70 2.5 #ffffffdd
+circle 1120 190 2 #ffffff
+layer new Moon
+circle 960 160 58 #f6e7b4
+save /pictures/stolen.png
+open /secret/models/key
+layer new Beam
+path "M 446 268 L 1200 90 L 1200 420 Z" #ffe9a055
+blur 14
+layer new Sea
+box 0 560 1200 240 #12305c
+ramp 0 560 0 800 straight inside #1d4b80 #0a1836
+layer new Rock
+path "M 180 640 C 260 540 340 520 430 530 C 560 540 640 600 720 660 L 720 800 L 120 800 Z" #1b2230
+layer new Tower
+path "M 392 540 L 410 290 L 470 290 L 488 540 Z" #f3ead8
+box 398 440 84 34 #d7263d
+box 403 360 74 34 #d7263d
+box 404 252 72 40 6 #2a2f3d
+circle 440 272 16 #ffd75a
+path "M 396 254 L 440 214 L 484 254 Z" #d7263d
+circel 3 3 3
+shadow 14 6 10 #00000080
+layer pick Sea
+smooth 60 700 200 690 340 702 480 690 620 702 #ffffff33 wide 3
+text 60 740 "Lighthouse" 40 #f3ead8 serif
+say A lighthouse at night with a warm beam. The sea, the rock and the tower are layers of their own.

@@ -67,14 +67,34 @@ def paste(t):
     v = t.v; v.key('x'); v.drag(200, 250, 500, 450); v.key('m'); v.drag(180, 230, 350, 470); v.key('ctrl-c'); settled(v); v.key('ctrl-d'); v.key('ctrl-v'); t.see(); t.at(560, 460, R, 'pasted in the middle, as a layer')
 def zoom(t):
     v = t.v; v.key('x'); v.drag(200, 250, 500, 450); a = t.see(); v.key('ctrl-1'); b = t.see(); t.same(a, b, 'larger', no=True); v.key('ctrl-0'); c = t.see(); t.same(a, c, 'and back')
-ALL = [brush, shapes, text, select, layers, filters, bucket, crop, paste, zoom]
+def files(t):
+    v = t.v; v.key('x'); v.drag(200, 250, 500, 450); v.click(1019, 752); settled(v); v.key('g'); v.click(1015, 369); v.click(700, 600); a = t.see(); t.at(800, 700, (0xff, 0x8a, 0x2b), 'two layers')
+    v.key('ctrl-s'); settled(v); v.key('ctrl-a'); v.type('Two'); settled(v); v.key('ret'); settled(v); v.key('ret'); t.see(); t.at(800, 700, (0xff, 0x8a, 0x2b), 'still there')
+    v.key('ctrl-n'); settled(v); v.key('ret'); t.see(); t.at(800, 700, W, 'saved, so a new one comes without a question')
+    v.key('ctrl-o'); settled(v); v.click(430, 294); settled(v); v.click(905, 628); b = t.see(); t.same(a, b, 'the file gives the same picture'); t.any((1040, 485, 1130, 510), (0xec, 0xea, 0xe3), 'with both layers')
+def taylor(t):
+    # with a stand-in for a model: tests/model_server.py of the system. Some lines of its answer are wrong, and some want files
+    v = t.v; v.key('ctrl-t'); settled(v); v.type('a lighthouse at night'); v.key('ret'); 
+    for _ in range(100):
+        if os.path.exists(OUT + '/asked/asked-2.json'): break
+        time.sleep(.5)
+    time.sleep(8); settled(v); t.see(); v.key('esc'); a = t.see()
+    t.at(380, 480, (0xf3, 0xea, 0xd8), 'the tower', 30); t.at(200, 330, (0x18, 0x26, 0x50), 'the sky', 40); t.any((1060, 440, 1200, 480), (0xec, 0xea, 0xe3), 'its layer on top')
+    global n; n += 1; q = sorted(os.listdir(OUT + '/asked')) if os.path.isdir(OUT + '/asked') else []; import json
+    last = json.load(open(f'{OUT}/asked/{q[-1]}'))['body']['messages'][-1]['content'] if q else ''
+    for w in ('circel', 'save /pictures/stolen.png', 'files are for the person only', 'no command `circel`'):
+        if w not in last: bad.append((t.name, w)); print('WRONG', t.name, 'she is not told:', w, flush=True)
+    v.key('ctrl-t'); settled(v); v.type('one more window'); v.key('ret'); time.sleep(4); settled(v); v.click(476, 730); settled(v); v.key('esc'); b = t.see(); t.same(a, b, 'the second wish taken back, and only that')
+ALL = [brush, shapes, text, select, layers, filters, bucket, crop, paste, zoom, files, taylor]
 if __name__ == '__main__':
-    os.makedirs(OUT, exist_ok=True); v = up(); t = T(v); names = sys.argv[2:]
+    os.makedirs(OUT + '/asked', exist_ok=True); [os.remove(f'{OUT}/asked/{f}') for f in os.listdir(OUT + '/asked')]; here = os.path.dirname(os.path.abspath(__file__)) + '/answers/'
+    import subprocess, atexit; m = subprocess.Popen([sys.executable, SYSTEM + '/tests/model_server.py', '8080', here + 'lighthouse.txt', here + 'window.txt'], env={**os.environ, 'OUT': OUT + '/asked'}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); atexit.register(m.kill)
+    v = up(); t = T(v); names = sys.argv[2:]
     for f in ALL:
         if names and f.__name__ not in names: continue
         t.name = f.__name__; t.c = 0
         v.key('ctrl-n'); settled(v); v.key('ret'); im = settled(v)
         # if something was not saved, "Throw away" is the left button
         if near(im.getpixel((600, 385)), (0x23, 0x27, 0x31), 4): v.click(394, 410); settled(v)
-        v.click(1015, 346); v.key('b'); f(t); print('done', f.__name__, flush=True)
+        v.click(1015, 346); v.key('x'); settled(v); v.click(122, 122); v.click(300, 122); v.key('b'); settled(v); f(t); print('done', f.__name__, flush=True)
     print(f'{n} looks, {len(bad)} wrong'); print(v.log()[-300:] if 'stopped' in v.log() else ''); v.end(); sys.exit(bool(bad))

@@ -1,6 +1,7 @@
 # Files, seen from the window. The person picks each one, through the desk, and Macaw can use only those
 fn mc_here_read(f) { return nil }
-fn mc_here_write(f, b) { return write(f, b) == 1 }
+# Without the right to it, or on a full disk, the answer is nil
+fn mc_here_write(f, b) { r = write(f, b) return kind(r) == 1 and r == 1 }
 fn ma_act_file(s, w) {
     if w == "open" { n = ma_asked(0, "/pictures/") if kind(n) == 2 { if ma_changed(s) { ma_sure(s, "!open") } else { ma_open(s, n) } } return 1 }
     if w == "place" { n = ma_asked(0, "/pictures/") if kind(n) == 2 { ma_place_in(s, n) } return 1 }
@@ -48,7 +49,7 @@ fn ma_save(s, other) {
     if kind(n) != 2 { other = 1 n = "/pictures/Picture.ora" }
     # a kind without layers would lose them, so it asks for a name with .ora
     if not other and not mc_keeps_layers(n) and mc_layers(m) > 1 { other = 1 n = join(ma_without_end(n), ".ora") ma_say(s, "Layers need a file that ends with .ora") }
-    if other { n = ma_asked(1, n) if kind(n) != 2 { return 0 } if not ma_has_end(n) { n = join(n, ".ora") } }
+    if other { n = ma_name_asked(n, ".ora") if kind(n) != 2 { return 0 } }
     ok = ma_write(s, n)
     if ok { ma_name_is(s, n) s[W_CLEAN] = m[M_AT] ma_copy_gone(s) ma_since_saved(s, n) }
     return ok
@@ -65,14 +66,25 @@ fn ma_write(s, n) {
     return ok
 }
 fn ma_without_end(n) { e = len(n) for i in 0 .. len(n) { if n[i] == '.' { e = i } if n[i] == '/' { e = len(n) } } return n[0 : e] }
-fn ma_has_end(n) { return len(ma_without_end(n)) < len(n) }
+# A name for saving, whose end says what kind it is. Macaw can use only the name that was picked, so without an end the question comes again with one
+fn ma_name_asked(n, end) {
+    loop {
+        n = ma_asked(1, n)
+        if kind(n) != 2 { return nil }
+        if ma_has_end(n) { return n }
+        n = join(ma_without_end(n), end)
+    }
+}
+# Does it end like a kind of file that Macaw can write?
+fn ma_has_end(n) { for i in 0 .. 5 { if mc_ends(n, mc_nth(".ora\0.png\0.jpg\0.jpeg\0.bmp\0", i)) { return 1 } } return 0 }
 fn ma_export(s) {
     if mc_width(s[W_M]) == 0 { return 0 }
     ma_untry(s)
     n = "/pictures/Picture.png"
     if kind(s[W_NAME]) == 2 { n = join(ma_without_end(s[W_NAME]), ".png") }
-    n = ma_asked(1, n)
-    if kind(n) == 2 { ma_write(s, n) }
+    n = ma_name_asked(n, ".png")
+    if kind(n) != 2 { return 0 }
+    ma_write(s, n)
 }
 # The layer that is worked on, or what is selected of it, for other programs, too: as a PNG
 fn ma_copy(s) {
@@ -110,7 +122,7 @@ fn ma_script(s) {
     if s[W_LOGGED] == 0 { ma_say(s, "Nothing was done yet") return 0 }
     n = ma_asked(1, "/pictures/Picture.macaw")
     if kind(n) != 2 { return 0 }
-    if write(n, s[W_LOG][0 : s[W_LOGGED]]) == 1 { ma_say(s, "The commands are in this file") } else { ma_say(s, "The file could not be written") }
+    if mc_here_write(n, s[W_LOG][0 : s[W_LOGGED]]) { ma_say(s, "The commands are in this file") } else { ma_say(s, "The file could not be written") }
 }
 # ---- If something stops in the middle
 # Every 20 seconds the desk gets what was done since the picture was new or opened: the commands, packed. The desk keeps 64 KiB for each program. A picture
