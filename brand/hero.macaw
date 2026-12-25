@@ -12,17 +12,17 @@ path "M 1600 720 C 1560 560 1490 480 1370 440 C 1400 540 1410 620 1400 720 Z" #1
 path "M 1460 720 C 1400 610 1320 560 1200 540 C 1240 600 1260 660 1250 720 Z" #15403f
 blur 5
 layer new Feathers
-path "M -40 80 C 160 40 380 90 520 220 C 340 240 120 210 -40 80 Z" #d7263d
+path "M -40 10 C 160 -30 380 20 520 150 C 340 170 120 140 -40 10 Z" #d7263d
 ramp 0 60 520 220 inside #ff6a5a #d7263d #8f1026
 enamel 12 90
 move -40 -70
 layer new "Feather yellow"
-path "M -60 190 C 130 170 300 220 430 330 C 260 340 70 310 -60 190 Z" #f2b01c
+path "M -60 105 C 130 85 300 135 430 245 C 260 255 70 225 -60 105 Z" #f2b01c
 ramp 0 190 430 330 inside #ffe07a #f2b01c #c9780a
 enamel 12 90
 move -40 -70
 layer new "Feather blue"
-path "M -80 310 C 90 300 240 350 340 440 C 190 450 20 420 -80 310 Z" #2f7fe0
+path "M -80 205 C 90 195 240 245 340 335 C 190 345 20 315 -80 205 Z" #2f7fe0
 ramp 0 300 340 440 inside #6ab2ff #2f7fe0 #143f94
 enamel 12 90
 move -40 -70
@@ -51,5 +51,5 @@ text 96 470 "Macaw" 176 own #fff9ec
 shadow 4 8 10 #00000090
 layer pick Macaw
 text 104 540 "A picture editor in which everything is a line of text." 27 #cfe3ee
-text 104 580 "Written in Canary and Humboldt." 27 #9fb8c8
+text 104 580 "Written in Canary and Humboldt." 27 #b9cdd9
 save brand/hero.png

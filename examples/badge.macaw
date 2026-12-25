@@ -1,0 +1,7 @@
+new 640 240 #10263a
+layer new Sun
+circle 130 120 70 #f2b01c
+enamel 12 90
+layer new Word
+text 240 150 "Good morning" 52 #fff9ec
+save badge.png
