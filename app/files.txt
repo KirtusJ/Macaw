@@ -26,7 +26,7 @@ fn ma_open(s, name) {
     ma_told(s, ok)
     if not ok { return 0 }
     ma_name_is(s, name)
-    s[W_CLEAN] = m[M_AT]
+    m[M_CLEAN] = m[M_AT]
     ma_begun(s, name)
     ma_fit(s)
     return 1
@@ -51,11 +51,19 @@ fn ma_save(s, other) {
     if not other and not mc_keeps_layers(n) and mc_layers(m) > 1 { other = 1 n = join(ma_without_end(n), ".ora") ma_say(s, "Layers need a file that ends with .ora") }
     if other { n = ma_name_asked(n, ".ora") if kind(n) != 2 { return 0 } }
     ok = ma_write(s, n)
-    if ok { ma_name_is(s, n) s[W_CLEAN] = m[M_AT] ma_copy_gone(s) ma_since_saved(s, n) }
+    if ok { ma_name_is(s, n) m[M_CLEAN] = m[M_AT] ma_copy_gone(s) ma_since_saved(s, n) }
     return ok
 }
 # From now on the log only has to tell what comes after this file. A kind without layers stays as it is only if there is one layer
-fn ma_since_saved(s, n) { if mc_keeps_layers(n) { ma_begun(s, n) } }
+# As long as it is short, a log that begins with an empty picture needs no file. A file does not hold the selection, so with one the copy has to wait
+fn ma_since_saved(s, n) {
+    if s[W_WHOLE] and kind(s[W_BASE]) != 2 and s[W_LOGGED] < 32768 { return 0 }
+    if not mc_keeps_layers(n) { return 0 }
+    ma_begun(s, n)
+    if mc_d(s[W_M], D_SEL) != 0 { ma_no_copy(s) }
+}
+# A step before the one where the log begins cannot be told
+fn ma_undone(s) { ma_log(s, "undo") if s[W_M][M_AT] < s[W_SINCE] { ma_no_copy(s) } }
 # What was there before is kept beside it, once, until the new one is whole
 fn ma_write(s, n) {
     m = s[W_M]
@@ -130,6 +138,7 @@ fn ma_script(s) {
 fn ma_begun(s, base) {
     s[W_LOGGED] = 0
     s[W_WHOLE] = 1
+    s[W_SINCE] = s[W_M][M_AT]
     s[W_BASE] = nil
     if kind(base) == 2 { s[W_BASE] = join(base) }
     o = s[W_HELD]
@@ -186,12 +195,13 @@ fn ma_copy_back(s, t, e) {
     }
     else { ma_begun(s, nil) }
     at = e + 1
-    while at < len(t) { k = mc_least(find(t, 10, at), len(t)) if mc_guest_back(m, t[at : k]) { ma_log(s, t[at : k]) } at = k + 1 }
+    bad = 0
+    while at < len(t) { k = mc_least(find(t, 10, at), len(t)) if k > at { if mc_guest_back(m, t[at : k]) { ma_log(s, t[at : k]) } else { bad += 1 } } at = k + 1 }
     for i in 0 .. T_MANY { if i != T_STOPS { set8(s[W_HELD], i * 8, m[M_TOOL][i]) } }
     ma_colour_seen(s)
     if mc_width(m) > 0 { ma_fit(s) }
-    ma_say(s, "Here it is again")
+    if bad == 0 { ma_say(s, "Here it is again") } else { ma_say(s, join("Here it is again, but not all of it: commands that did not work, ", decimal(bad))) s[W_BAD] = 1 }
     s[W_ALL] = 1
 }
 # Lines out of the copy are the person's own, so they may go back, too. Files stay out of reach
-fn mc_guest_back(m, l) { r = mc_line(l) k = mc_verb(mc_word(r)) if k == V_UNDO or k == V_REDO or k == V_NEW { return mc_do(m, l) } return mc_guest(m, l) }
+fn mc_guest_back(m, l) { r = mc_line(l) k = mc_verb(mc_word(r)) if k == V_UNDO or k == V_REDO or k == V_NEW or k == V_SIZE or k == V_FRAME { return mc_do(m, l) } return mc_guest(m, l) }

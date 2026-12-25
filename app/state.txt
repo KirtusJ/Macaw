@@ -12,7 +12,7 @@ const W_OLDX = 9        # where the pointer was, on the screen
 const W_OLDY = 10
 const W_MENU = 11       # which menu is open: 0 none, its number and 1 more
 const W_NAME = 12       # the file, or nil
-const W_CLEAN = 13      # the step that is in the file
+const W_SINCE = 13      # the step from which the log tells everything
 const W_CARD = 14       # what stands on the card: nil, or a list, see cards.txt
 const W_TRIED = 15      # 1: a command is only being tried, and the next one takes its place
 const W_SAYS = 16       # the line below the picture
@@ -50,7 +50,8 @@ const W_HELD = 47       # what the hand held at the last command in the log
 const W_WHOLE = 48      # 1: the log tells everything since the picture was new or opened
 const W_BASE = 49       # the file it was opened from, or nil
 const W_BIRD = 50       # Rodrick, or nil
-const W_COUNT = 51
+const W_TRYING = 51     # the command of a bar that is still held, or nil
+const W_COUNT = 52
 
 # The tools, in the order of the bar on the left
 const U_MOVE = 0
@@ -133,7 +134,7 @@ fn ma_told(s, ok) {
     if kind(m[M_SAYS]) == 2 { ma_say(s, m[M_SAYS]) }
 }
 # What was only tried goes away again
-fn ma_untry(s) { if s[W_TRIED] { s[W_TRIED] = 0 mc_undo(s[W_M]) s[W_ALL] = 1 } }
+fn ma_untry(s) { m = s[W_M] if s[W_TRIED] { s[W_TRIED] = 0 mc_undo(m) m[M_LAST] = m[M_AT] s[W_ALL] = 1 } }
 fn ma_try(s, l) {
     ma_untry(s)
     m = s[W_M]
@@ -143,7 +144,7 @@ fn ma_try(s, l) {
     if not ok { ma_told(s, 0) } else { s[W_ALL] = 1 s[W_BAD] = 0 }
     return ok
 }
-fn ma_keep(s, l) { s[W_TRIED] = 0 ma_log_tools(s) ma_log(s, l) s[W_ALL] = 1 }
+fn ma_keep(s, l) { s[W_TRIED] = 0 s[W_TRYING] = nil ma_log_tools(s) ma_log(s, l) s[W_ALL] = 1 }
 # What the hand holds belongs to what it does: whatever of it changed since the last command goes into the log first
 fn ma_log_tools(s) {
     t = s[W_M][M_TOOL]
